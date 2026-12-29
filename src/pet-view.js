@@ -1028,6 +1028,9 @@
   function playSoundSafely(opts) {
     if (!AudioFx || !isSoundOn()) return;
     try {
+      if (typeof AudioFx.unlockAudio === 'function') {
+        AudioFx.unlockAudio();
+      }
       if (typeof AudioFx.playTreatFeedback === 'function') {
         AudioFx.playTreatFeedback(opts);
       }

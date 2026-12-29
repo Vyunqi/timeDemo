@@ -1,0 +1,451 @@
+/* ==========================================================================
+   timeDemo · PWA 离线可安装与移动端深度加固（追加于 bond.css 之后）
+   仅新增/增强，不修改 styles.css / pet.css / bond.css 既有三态主题 Token
+   ========================================================================== */
+
+/* ---------- 1. 视口高度回退、安全区与 iOS 滚动兼容 ---------- */
+
+body {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.modal-panel {
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.modal-overlay {
+  overscroll-behavior: contain;
+}
+
+.toast {
+  bottom: calc(28px + env(safe-area-inset-bottom));
+}
+
+.confirm-modal {
+  padding-bottom: calc(22px + env(safe-area-inset-bottom));
+}
+
+body.pwa-guide-open {
+  overflow: hidden;
+}
+
+@media (max-width: 639px) {
+  body {
+    padding: max(16px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
+      max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  }
+
+  .settings-modal {
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+}
+
+@media (max-width: 639px), (hover: none) {
+  body {
+    background-attachment: scroll;
+  }
+}
+
+/* ---------- 2. 触控防误选与去双击延迟 ---------- */
+
+html,
+body {
+  touch-action: manipulation;
+}
+
+.timer-display,
+button,
+.mode-tab,
+.pet-desk-btn,
+.pet-pixel-canvas,
+.bond-badge,
+.bond-level-badge {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.field-input {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+/* ---------- 3. 安装到桌面轻胶囊（主卡片下方，不遮挡主按钮） ---------- */
+
+.pwa-install-bar {
+  width: 100%;
+  max-width: 100%;
+  min-height: 44px;
+  margin-top: 14px;
+  padding: 8px 10px 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow: 0 8px 20px -16px var(--card-shadow);
+  transition: background-color 350ms ease, border-color 350ms ease;
+}
+
+.pwa-install-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.pwa-install-icon img {
+  display: block;
+  width: 18px;
+  height: 18px;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+
+.pwa-install-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pwa-install-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pwa-install-action {
+  position: relative;
+  min-height: 32px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 160ms ease, color 160ms ease, transform 140ms ease;
+}
+
+.pwa-install-action::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 44px;
+  transform: translateY(-50%);
+}
+
+.pwa-install-action:active {
+  transform: scale(0.96);
+}
+
+.pwa-install-dismiss {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.pwa-install-dismiss::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+}
+
+.pwa-install-dismiss:active {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.pwa-install-action:focus-visible,
+.pwa-install-dismiss:focus-visible,
+.pwa-settings-action-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 639px) {
+  .pwa-install-bar {
+    margin-top: 10px;
+    gap: 6px;
+    padding: 8px 8px 8px 10px;
+  }
+
+  .pwa-install-text {
+    font-size: 12.5px;
+  }
+
+  .pwa-install-action {
+    padding: 0 9px;
+  }
+}
+
+@media (max-width: 639px) and (max-height: 700px) {
+  .pwa-install-bar {
+    margin-top: 8px;
+    padding: 6px 8px 6px 10px;
+  }
+
+  .pwa-install-text {
+    font-size: 12.5px;
+  }
+}
+
+@media (hover: hover) {
+  .pwa-install-action:hover {
+    background: var(--accent);
+    color: #FFFFFF;
+  }
+
+  .pwa-install-dismiss:hover {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+  }
+}
+
+/* ---------- 4. 安装引导底部抽屉（复用既有 overlay-sheet / modal-panel 动效体系） ---------- */
+
+.pwa-guide-sheet {
+  width: calc(100% - 32px);
+  max-width: 392px;
+}
+
+.pwa-guide-sheet .modal-head {
+  margin-bottom: 10px;
+}
+
+.pwa-guide-subtitle {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.pwa-guide-subtitle[hidden],
+.pwa-guide-variant[hidden] {
+  display: none;
+}
+
+.pwa-guide-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pwa-guide-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.pwa-guide-step-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent);
+}
+
+.pwa-guide-step-icon svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+
+.pwa-guide-step-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.pwa-guide-note {
+  margin: 12px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.pwa-guide-body-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+.pwa-guide-actions {
+  margin-top: 18px;
+  display: flex;
+}
+
+.pwa-guide-primary {
+  width: 100%;
+  height: 44px;
+  flex: none;
+}
+
+@media (max-width: 639px) {
+  .pwa-guide-sheet {
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    border-radius: 20px 20px 0 0;
+    padding: 22px 20px calc(22px + env(safe-area-inset-bottom));
+    animation: sheetIn 260ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+/* ---------- 5. 设置面板「桌面与离线」分组 ---------- */
+
+.pwa-settings-group[hidden],
+.pwa-settings-ready[hidden] {
+  display: none;
+}
+
+.pwa-settings-ready {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.pwa-settings-action-btn {
+  position: relative;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 8px;
+}
+
+/* ---------- 6. 44×44 触控热区无损扩容（仅触屏/窄屏，视觉尺寸不变） ---------- */
+
+@media (pointer: coarse), (max-width: 639px) {
+  .icon-btn,
+  .modal-close,
+  .pet-switcher-trigger {
+    position: relative;
+  }
+
+  .icon-btn::after,
+  .modal-close::after,
+  .toggle::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+  }
+
+  .pet-switcher-trigger::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -17px;
+    bottom: -5px;
+  }
+
+  .pwa-settings-action-btn::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 44px;
+    transform: translateY(-50%);
+  }
+}
+
+/* 手机矮屏：宠物切换胶囊视觉高 20px，命中区 44px 且向上不压到模式标签 */
+@media (max-width: 639px) and (max-height: 700px) {
+  .pet-switcher-trigger::after {
+    top: -12px;
+    bottom: -12px;
+  }
+}
+
+/* ---------- 7. 动效降级 ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .pwa-install-bar,
+  .pwa-install-action,
+  .pwa-install-dismiss,
+  .pwa-settings-ready,
+  .pwa-guide-sheet {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .pwa-install-action:active {
+    transform: none;
+  }
+}

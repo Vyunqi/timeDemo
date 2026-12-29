@@ -383,6 +383,8 @@ test('bond-feedback: audio 带参数扩展通过伪 AudioContext 验证分层调
   await new Promise((resolve, reject) => {
     try {
       withFreshAudio(env.FakeAudioContext, async (fresh) => {
+        // PR #4 合并后 playScheduledSound 仅使用已解锁的 audioContext，先按真实交互顺序解锁
+        assert.equal(await fresh.unlockAudio(), true);
         // 1) 投喂无参：3 个三角波咀嚼音，频率/峰值/时序与旧实现一致
         env.oscillators.length = 0;
         assert.equal(await fresh.playTreatFeedback(), true);

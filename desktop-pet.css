@@ -1,0 +1,57 @@
+/* ==========================================================================
+   timeDemo · 桌面小宠入口（追加于 pwa.css 之后）
+   仅服务主页面顶栏 #desktop-pet-btn：复用 .icon-btn 与三态主题 Token，
+   不重涂既有三态主题；PiP 浮窗内联样式由 src/desktop-pet.js 注入。
+   ========================================================================== */
+
+#desktop-pet-btn {
+  transition: background-color 180ms ease, color 180ms ease, border-color 300ms ease,
+    box-shadow 180ms ease, transform 140ms ease;
+}
+
+#desktop-pet-btn svg {
+  display: block;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+
+#desktop-pet-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+@media (hover: hover) {
+  #desktop-pet-btn.is-active:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+}
+
+#desktop-pet-btn:active {
+  transform: scale(0.94);
+}
+
+/* 手机与窄视口：入口保持简洁隐藏，避免挤占 359×667 等顶栏空间 */
+@media (max-width: 639px) {
+  #desktop-pet-btn {
+    display: none !important;
+  }
+}
+
+@media (max-width: 359px) {
+  .topbar-actions {
+    gap: 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #desktop-pet-btn {
+    transition: none;
+  }
+
+  #desktop-pet-btn:active {
+    transform: none;
+  }
+}

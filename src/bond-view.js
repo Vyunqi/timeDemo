@@ -165,6 +165,18 @@
         }
         return buildViewSnapshot(nodeState, speciesId, nodeSpecies, 0);
       },
+      feed: function (options) {
+        return {
+          ok: false,
+          reason: 'unavailable',
+          levelUp: false,
+          leveledUp: false,
+          treatId: null,
+          treatName: '',
+          line: null,
+          result: null,
+        };
+      },
     };
   }
 
@@ -1285,10 +1297,12 @@
     }, delay);
   }
 
-  function attemptFeed() {
+  function attemptFeed(options) {
     if (!initialized) {
       if (!ensureInitialized()) return null;
     }
+    const opts = options && typeof options === 'object' ? options : {};
+    const skipDomFly = opts.skipDomFly === true;
     const now = Date.now();
     const result = Core.applyFeed(bondState, { atMs: now });
     if (!result.ok) {
@@ -1357,8 +1371,8 @@
       actionBoost: prevLevel.modifiers.actionBoost,
       aura: prevLevel.modifiers.aura,
       leveledUp: result.leveledUp,
-      domFly: true,
-      handoffMs: FEED_HANDOFF_MS,
+      domFly: !skipDomFly,
+      handoffMs: skipDomFly ? 0 : FEED_HANDOFF_MS,
       durationMs: FEED_REACTION_DURATION_MS,
     };
 
@@ -1378,7 +1392,7 @@
     } catch (error) {
       /* 忽略 */
     }
-    if (landX !== null) {
+    if (!skipDomFly && landX !== null) {
       launchFlyingTreat(landX, stageInfo);
     }
     pendingFeedHeartCount = result.leveledUp ? 5 : 3;
@@ -1418,6 +1432,72 @@
     }
 
     return result;
+  }
+
+  function feed(options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const fallbackTreatId = Core ? Core.getTreatId(currentSpecies) : null;
+    const fallbackTreatName = Core ? Core.getTreatName(currentSpecies) : '';
+    try {
+      const result = attemptFeed(opts);
+      if (!result) {
+        return {
+          ok: false,
+          reason: 'unavailable',
+          levelUp: false,
+          leveledUp: false,
+          treatId: fallbackTreatId,
+          treatName: fallbackTreatName,
+          line: null,
+          result: null,
+        };
+      }
+      if (!result.ok) {
+        return {
+          ok: false,
+          reason: result.reason || 'rejected',
+          levelUp: false,
+          leveledUp: false,
+          treatId: fallbackTreatId,
+          treatName: fallbackTreatName,
+          line: null,
+          result: result,
+        };
+      }
+      const levelAfterIndex =
+        result.levelAfter && typeof result.levelAfter.index === 'number'
+          ? result.levelAfter.index
+          : 0;
+      const line =
+        Core && typeof Core.getFeedLine === 'function'
+          ? Core.getFeedLine(currentSpecies, levelAfterIndex)
+          : null;
+      return {
+        ok: true,
+        reason: 'ok',
+        levelUp: result.leveledUp === true,
+        leveledUp: result.leveledUp === true,
+        levelIndex: levelAfterIndex,
+        treatId: fallbackTreatId,
+        treatName: result.treatName || fallbackTreatName,
+        gainedAffection: result.gainedAffection,
+        treatsAfter: result.treatsAfter,
+        affectionAfter: result.affectionAfter,
+        line: line,
+        result: result,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        reason: 'error',
+        levelUp: false,
+        leveledUp: false,
+        treatId: fallbackTreatId,
+        treatName: fallbackTreatName,
+        line: null,
+        result: null,
+      };
+    }
   }
 
   /* ======================================================================
@@ -2192,12 +2272,30 @@
     onFocusCompleted: onFocusCompleted,
     feedSpecialTreat: feedSpecialTreat,
     getView: getView,
+    feed: feed,
   };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init, { once: true });
   } else {
     init();
+  }
+
+  try {
+    if (typeof globalThis !== 'undefined') {
+      const existingBridge = globalThis.PomodoroDesktopBridge;
+      const bridge =
+        existingBridge && typeof existingBridge === 'object'
+          ? existingBridge
+          : (globalThis.PomodoroDesktopBridge = {});
+      bridge.getBondSnapshot = function (speciesId) {
+        return getView(speciesId);
+      };
+      bridge.feedTreat = feed;
+      bridge.feed = feed;
+    }
+  } catch (error) {
+    /* 桌面桥注册失败不影响好感主流程 */
   }
 
   return api;

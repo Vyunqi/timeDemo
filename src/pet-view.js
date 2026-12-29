@@ -127,6 +127,25 @@
       getStageInfo: function () {
         return null;
       },
+      performPetTap: function () {
+        return null;
+      },
+      getStageSnapshot: function () {
+        return {
+          species: Core ? Core.DEFAULT_SPECIES_ID : 'cat',
+          modifiers: {
+            tier: fallbackModifiers.tier,
+            accessories: fallbackModifiers.accessories.slice(),
+            actionBoost: fallbackModifiers.actionBoost,
+            aura: fallbackModifiers.aura,
+            levelIndex: fallbackModifiers.levelIndex,
+          },
+          ambientAction: 'idle',
+          ambientLabel: '准备中',
+          activeReaction: null,
+          stage: null,
+        };
+      },
     };
   }
 
@@ -689,6 +708,30 @@
       landX: landX,
       ambientAction: stageState.ambientAction,
     };
+  }
+
+  function getStageSnapshot() {
+    const bodyState = readBodyState();
+    const mods = currentModifiers || Core.normalizeModifiers(null);
+    return {
+      species: currentSpecies,
+      modifiers: {
+        tier: mods.tier,
+        accessories: Array.isArray(mods.accessories) ? mods.accessories.slice() : [],
+        actionBoost: mods.actionBoost,
+        aura: mods.aura,
+        levelIndex: mods.levelIndex,
+      },
+      ambientAction: bodyState.action,
+      ambientLabel: bodyState.label,
+      activeReaction: activeReaction ? activeReaction.type : null,
+      stage: getStageInfo(),
+    };
+  }
+
+  function performPetTap() {
+    if (!initialized || !avatarBtn) return null;
+    return handlePetClick();
   }
 
   function startLoop() {
@@ -1301,12 +1344,13 @@
   }
 
   function handlePetClick() {
-    if (!initialized || !avatarBtn) return;
+    if (!initialized || !avatarBtn) return null;
     const now = Date.now();
     petCombo = Core.advancePetCombo(petCombo, now);
     const combo = petCombo.count;
     const levelIndex = currentLevelIndex();
     let deliveredSpeech = false;
+    let reactionType = 'pet';
 
     if (combo === 3 && levelIndex >= 2) {
       const started = startReactionInternal(
@@ -1315,6 +1359,7 @@
         { suppressSpeech: true }
       );
       if (started) {
+        reactionType = 'signature';
         playSoundSafely({ variant: 'signature' });
         const meta =
           Pixels && Pixels.SPECIES_SIGNATURE_META
@@ -1325,6 +1370,7 @@
         deliveredSpeech = true;
       } else {
         startReactionInternal('pet', { combo: 1 }, { suppressSpeech: true });
+        reactionType = 'pet';
       }
     } else if (combo === 2 && levelIndex >= 1) {
       const started = startReactionInternal('pet', { combo: 2 }, { suppressSpeech: true });
@@ -1362,6 +1408,11 @@
     if (notCanceled && !deliveredSpeech) {
       say(pickNextLine(currentSpecies, 'pet'), { priority: 'normal', durationMs: 2600 });
     }
+    return {
+      reactionType: reactionType,
+      combo: combo,
+      line: currentSpeech && currentSpeech.text ? currentSpeech.text : null,
+    };
   }
 
   function clickLogicalX(clientX) {
@@ -1751,12 +1802,29 @@
       return state.action;
     },
     getStageInfo: getStageInfo,
+    getStageSnapshot: getStageSnapshot,
+    performPetTap: performPetTap,
   };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init, { once: true });
   } else {
     init();
+  }
+
+  try {
+    if (typeof globalThis !== 'undefined') {
+      const existingBridge = globalThis.PomodoroDesktopBridge;
+      const bridge =
+        existingBridge && typeof existingBridge === 'object'
+          ? existingBridge
+          : (globalThis.PomodoroDesktopBridge = {});
+      bridge.getPetSnapshot = getStageSnapshot;
+      bridge.getStageSnapshot = getStageSnapshot;
+      bridge.performPetTap = performPetTap;
+    }
+  } catch (error) {
+    /* 桌面桥注册失败不影响宠物主流程 */
   }
 
   return api;

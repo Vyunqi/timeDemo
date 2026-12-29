@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="./pet.css" />
   <link rel="stylesheet" href="./bond.css" />
   <link rel="stylesheet" href="./pwa.css" />
+  <link rel="stylesheet" href="./desktop-pet.css" />
   <script defer src="./src/timer-core.js"></script>
   <script defer src="./src/storage.js"></script>
   <script defer src="./src/audio.js"></script>
@@ -30,6 +31,7 @@
   <script defer src="./src/pet-view.js"></script>
   <script defer src="./src/bond-view.js"></script>
   <script defer src="./src/pwa.js"></script>
+  <script defer src="./src/desktop-pet.js"></script>
 </head>
 <body data-testid="app-root" data-mode="focus" data-status="idle">
   <div class="app-shell">
@@ -53,6 +55,14 @@
         <h1 class="brand-title">番茄闹钟</h1>
       </div>
       <div class="topbar-actions">
+        <button type="button" class="icon-btn" id="desktop-pet-btn" data-testid="desktop-pet-btn" aria-label="桌面小宠：把小宠放到桌面置顶" title="桌面小宠：把小宠放到桌面置顶" aria-pressed="false" hidden>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+            <path d="M6.2 6 5.6 3.4 8 4.6M17.8 6l.6-2.6L16 4.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            <rect x="3.2" y="6" width="17.6" height="14" rx="3" stroke="currentColor" stroke-width="1.7" />
+            <rect x="12.2" y="12" width="5.8" height="5" rx="1.4" fill="currentColor" />
+            <path d="M7 11.4c.9-1 2.3-1 3.2 0M7 14.4h3.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
+        </button>
         <button type="button" class="icon-btn" id="sound-toggle-btn" data-testid="sound-toggle-btn" aria-label="关闭提示音（M）" title="关闭提示音（M）" aria-pressed="false">
           <svg class="icon icon-sound-on" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
             <path d="M11 5.5 6.8 9H3.6v6h3.2L11 18.5V5.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />

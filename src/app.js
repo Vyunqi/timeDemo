@@ -1403,4 +1403,115 @@
   } else {
     init();
   }
+
+  /* ---------- 桌面小宠桥（仅追加注册，不参与计时状态机与主循环） ---------- */
+  try {
+    if (typeof globalThis !== 'undefined') {
+      const existingBridge = globalThis.PomodoroDesktopBridge;
+      const bridge =
+        existingBridge && typeof existingBridge === 'object'
+          ? existingBridge
+          : (globalThis.PomodoroDesktopBridge = {});
+
+      bridge.getTimerSnapshot = function () {
+        try {
+          if (!state) return null;
+          const primary = getPrimaryAction();
+          const completion = getCompletionCopy();
+          return {
+            mode: state.mode,
+            status: state.status,
+            remainingMs: state.remainingMs,
+            totalMs: state.totalMs,
+            endTimestamp: state.endTimestamp,
+            todayCompletedCount: state.todayCompletedCount,
+            cycleCount: state.cycleCount,
+            soundEnabled: state.soundEnabled,
+            notificationsEnabled: state.notificationsEnabled,
+            completedMode: state.completedMode,
+            recommendedNextMode:
+              state.recommendedNextMode ||
+              (state.status === 'completed'
+                ? Core.getRecommendedNextMode(state.mode, state.cycleCount)
+                : null),
+            durations: {
+              focus: state.durations.focus,
+              shortBreak: state.durations.shortBreak,
+              longBreak: state.durations.longBreak,
+            },
+            primary: {
+              kind: primary.kind,
+              label: primary.label,
+              next: primary.next || null,
+            },
+            completion: completion
+              ? {
+                  title: completion.title,
+                  desc: completion.desc,
+                  primary: completion.primary,
+                  secondary: completion.secondary,
+                }
+              : null,
+          };
+        } catch (error) {
+          return null;
+        }
+      };
+
+      bridge.tickNow = function () {
+        try {
+          if (!state) {
+            return { justCompleted: false, snapshot: null };
+          }
+          const dayChanged = refreshLocalDay();
+          if (state.status === 'running') {
+            const result = Core.tickTimer(state, Date.now());
+            if (result.justCompleted) {
+              state = result.state;
+              handleCompletion();
+              render();
+              return {
+                justCompleted: true,
+                snapshot: bridge.getTimerSnapshot ? bridge.getTimerSnapshot() : null,
+              };
+            }
+            if (result.state !== state) {
+              state = result.state;
+              render();
+            }
+          } else if (dayChanged) {
+            render();
+          }
+          return {
+            justCompleted: false,
+            snapshot: bridge.getTimerSnapshot ? bridge.getTimerSnapshot() : null,
+          };
+        } catch (error) {
+          return { justCompleted: false, snapshot: null };
+        }
+      };
+
+      bridge.primaryAction = function () {
+        try {
+          handlePrimaryAction();
+        } catch (error) {
+          /* 忽略 */
+        }
+        return bridge.getTimerSnapshot ? bridge.getTimerSnapshot() : null;
+      };
+
+      bridge.focusMainWindow = function () {
+        try {
+          if (typeof window !== 'undefined' && typeof window.focus === 'function') {
+            window.focus();
+          }
+          return true;
+        } catch (error) {
+          return false;
+        }
+      };
+    }
+  } catch (error) {
+    /* 桌面桥注册失败不影响计时主流程 */
+  }
 })();

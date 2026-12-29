@@ -290,7 +290,7 @@ function pixelHex(decoded, x, y) {
 
 test('sw.js 全相对路径预缓存、版本化缓存、离线回退与通知点击唤醒', () => {
   const source = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.match(source, /const CACHE_NAME = 'timedemo-shell-v2';/);
+  assert.match(source, /const CACHE_NAME = 'timedemo-shell-v3';/);
   assert.match(source, /notificationclick/);
   assert.match(source, /clients\.claim\(\)/);
   assert.match(source, /timedemo-shell-/);
@@ -307,6 +307,7 @@ test('sw.js 全相对路径预缓存、版本化缓存、离线回退与通知�
     './pet.css',
     './bond.css',
     './pwa.css',
+    './desktop-pet.css',
     './manifest.webmanifest',
     './icons/icon-192.png',
     './icons/icon-512.png',
@@ -325,6 +326,7 @@ test('sw.js 全相对路径预缓存、版本化缓存、离线回退与通知�
     './src/pet-view.js',
     './src/bond-view.js',
     './src/pwa.js',
+    './src/desktop-pet.js',
   ];
   required.forEach((url) => assert.ok(urls.includes(url), `预缓存缺少 ${url}`));
   // 预缓存条目必须真实存在（'./' 对应 index.html）
@@ -344,13 +346,14 @@ test('index.html 与 serve.mjs：iOS 主屏 meta、脚本顺序、动态 manifes
   // 禁止静态 manifest link，避免 file:// 下抓取产生 CORS 报错
   assert.ok(!/rel=["']manifest["']/.test(html), 'manifest 必须由 src/pwa.js 在 http(s) 下动态注入');
   assert.ok(html.indexOf('href="./pwa.css"') > html.indexOf('href="./bond.css"'));
+  assert.ok(html.indexOf('href="./desktop-pet.css"') > html.indexOf('href="./pwa.css"'));
   const sessionScript = html.indexOf('src="./src/session-storage.js"');
   const appScript = html.indexOf('src="./src/app.js"');
   const pwaScript = html.indexOf('src="./src/pwa.js"');
   assert.ok(sessionScript > 0 && sessionScript < appScript);
   assert.ok(pwaScript > appScript);
   const scripts = html.match(/<script\b[^>]*src="\.\/src\/[^"]+"[^>]*><\/script>/g) || [];
-  assert.equal(scripts.length, 13, '应为既有 11 个脚本 + session-storage + pwa');
+  assert.equal(scripts.length, 14, '应为既有 11 个脚本 + session-storage + pwa + desktop-pet');
   scripts.forEach((tag) => {
     assert.ok(tag.includes('defer'), `脚本必须 defer：${tag}`);
     assert.ok(!tag.includes('type="module"'), `严禁 ES Module：${tag}`);

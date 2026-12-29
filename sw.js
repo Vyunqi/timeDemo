@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const CACHE_NAME = 'timedemo-shell-v2';
+const CACHE_NAME = 'timedemo-shell-v3';
 const INDEX_URL = new URL('./index.html', self.location.href).href;
 const NAVIGATE_TIMEOUT_MS = 3000;
 
@@ -16,6 +16,7 @@ const PRECACHE_URLS = [
   './pet.css',
   './bond.css',
   './pwa.css',
+  './desktop-pet.css',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -34,6 +35,7 @@ const PRECACHE_URLS = [
   './src/pet-view.js',
   './src/bond-view.js',
   './src/pwa.js',
+  './src/desktop-pet.js',
 ];
 
 self.addEventListener('install', function (event) {

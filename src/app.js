@@ -4,6 +4,7 @@
   const Core = typeof globalThis !== 'undefined' ? globalThis.PomodoroCore : null;
   const Storage = typeof globalThis !== 'undefined' ? globalThis.PomodoroStorage : null;
   const AudioFx = typeof globalThis !== 'undefined' ? globalThis.PomodoroAudio : null;
+  const SessionStorage = typeof globalThis !== 'undefined' ? globalThis.PomodoroSessionStorage : null;
 
   if (!Core || !Storage || !AudioFx) {
     console.error('[番茄闹钟] 核心脚本加载失败，请检查 index.html 中脚本的加载顺序。');
@@ -33,8 +34,11 @@
     confirmSwitchCancel: '继续当前计时',
     confirmSkipOk: '确认跳过',
     confirmSkipCancel: '取消',
-    notifyDeniedHint: '浏览器已禁止通知，已自动使用页面内提醒',
-    notifyInsecureHint: '本地服务（localhost）或 HTTPS 下可用，当前已使用页面内提醒',
+    notifyFileHint: '本地打开时暂不支持系统通知，已使用页面内提醒',
+    notifyDeniedHint: '已在浏览器中禁止通知，可到网站权限里重新开启',
+    notifyIosHint: '先「添加到主屏幕」，再开启系统提醒',
+    notifyUnsupportedHint: '当前浏览器不支持系统通知，已自动使用页面内提醒',
+    toastRestoredCompleted: '上一轮计时已在后台完成',
   };
 
   /* ---------- DOM 引用 ---------- */
@@ -105,6 +109,11 @@
   let lastAnnouncedKey = '';
   let sessionDateKey = Core.getLocalDateKey(new Date());
   let completionEventSeq = 0;
+  let activeSessionId = null;
+  let sessionSeq = 0;
+  let pendingRestoredCompletion = null;
+  let audioUnlockedByGesture = false;
+  let hasUserActivation = false;
 
   function resolveStorage() {
     try {
@@ -149,6 +158,163 @@
       return true;
     }
     return false;
+  }
+
+  /* ---------- 运行态恢复、原生桥与后台保底（渐进增强，不阻塞主流程） ---------- */
+  function getNativeBridge() {
+    try {
+      const bridge = typeof globalThis !== 'undefined' ? globalThis.PomodoroNativeBridge : null;
+      return bridge && typeof bridge === 'object' ? bridge : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function newSessionId(nowMs) {
+    sessionSeq += 1;
+    if (SessionStorage && typeof SessionStorage.createSessionId === 'function') {
+      return SessionStorage.createSessionId(nowMs, sessionSeq);
+    }
+    return 's_' + nowMs + '_' + sessionSeq;
+  }
+
+  function saveRunningSession(nowMs) {
+    if (!SessionStorage || typeof SessionStorage.saveRunningSession !== 'function' || !activeSessionId) {
+      return;
+    }
+    try {
+      SessionStorage.saveRunningSession(storage, state, activeSessionId, nowMs);
+    } catch (error) {
+      /* 存储不可用时静默降级 */
+    }
+  }
+
+  function savePausedSession(nowMs) {
+    if (!SessionStorage || typeof SessionStorage.savePausedSession !== 'function' || !activeSessionId) {
+      return;
+    }
+    try {
+      SessionStorage.savePausedSession(storage, state, activeSessionId, nowMs);
+    } catch (error) {
+      /* 忽略 */
+    }
+  }
+
+  function refreshSessionSnapshot() {
+    if (!state || !activeSessionId) {
+      return;
+    }
+    const now = Date.now();
+    if (state.status === 'running') {
+      saveRunningSession(now);
+    } else if (state.status === 'paused') {
+      savePausedSession(now);
+    }
+  }
+
+  function cancelNativeCompletion(sessionId) {
+    const bridge = getNativeBridge();
+    if (!bridge || typeof bridge.cancelCompletion !== 'function' || !sessionId) {
+      return;
+    }
+    try {
+      const result = bridge.cancelCompletion(sessionId);
+      if (result && typeof result.catch === 'function') {
+        result.catch(function () {});
+      }
+    } catch (error) {
+      /* 忽略 */
+    }
+  }
+
+  function clearActiveSession() {
+    const sessionId = activeSessionId;
+    activeSessionId = null;
+    if (!sessionId) {
+      return;
+    }
+    if (SessionStorage && typeof SessionStorage.clearActiveSession === 'function') {
+      try {
+        SessionStorage.clearActiveSession(storage, sessionId);
+      } catch (error) {
+        /* 忽略 */
+      }
+    }
+    cancelNativeCompletion(sessionId);
+  }
+
+  function getScheduledCompletionCopy() {
+    const durations = state.durations;
+    if (state.mode === 'focus') {
+      const nextCycle = Math.min(Core.CYCLE_TARGET, (state.cycleCount % Core.CYCLE_TARGET) + 1);
+      if (nextCycle >= Core.CYCLE_TARGET) {
+        return {
+          title: '已完成 4 个番茄！',
+          body: '辛苦了，建议长休息 ' + durations.longBreak + ' 分钟充分恢复。',
+        };
+      }
+      return {
+        title: '番茄专注已完成',
+        body: '太棒了！休息 ' + durations.shortBreak + ' 分钟再继续吧。',
+      };
+    }
+    return {
+      title: '休息时间结束',
+      body: '准备好进入下一轮 ' + durations.focus + ' 分钟专注了吗？',
+    };
+  }
+
+  function scheduleNativeCompletion() {
+    const bridge = getNativeBridge();
+    if (!bridge || typeof bridge.scheduleCompletion !== 'function') {
+      return;
+    }
+    if (!activeSessionId || state.status !== 'running' || typeof state.endTimestamp !== 'number') {
+      return;
+    }
+    try {
+      const copy = getScheduledCompletionCopy();
+      const result = bridge.scheduleCompletion({
+        sessionId: activeSessionId,
+        triggerAtMs: state.endTimestamp,
+        title: copy.title,
+        body: copy.body,
+      });
+      if (result && typeof result.catch === 'function') {
+        result.catch(function () {});
+      }
+    } catch (error) {
+      /* 原生桥异常不影响 Web 主流程 */
+    }
+  }
+
+  function triggerCompletionHaptic() {
+    if (!state.soundEnabled) {
+      return;
+    }
+    const bridge = getNativeBridge();
+    if (bridge && typeof bridge.vibrate === 'function') {
+      try {
+        bridge.vibrate([160, 80, 160]);
+        return;
+      } catch (error) {
+        /* 回退 Web 震动 */
+      }
+    }
+    try {
+      const userActivated =
+        typeof navigator !== 'undefined' && navigator.userActivation
+          ? navigator.userActivation.hasBeenActive === true
+          : hasUserActivation;
+      if (!userActivated) {
+        return;
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([160, 80, 160]);
+      }
+    } catch (error) {
+      /* 不支持则静默跳过 */
+    }
   }
 
   /* ---------- Toast 与播报 ---------- */
@@ -367,6 +533,8 @@
 
   /* ---------- 计时核心操作 ---------- */
   function unlockAudioNow() {
+    hasUserActivation = true;
+    audioUnlockedByGesture = true;
     try {
       AudioFx.unlockAudio();
     } catch (error) {
@@ -382,6 +550,10 @@
       closeConfirmModal(true);
     }
     const copy = getCompletionCopy();
+    const completedSessionId = activeSessionId;
+    const rewardToken = completedSessionId
+      ? 'session:' + completedSessionId
+      : 'c' + (++completionEventSeq);
     if (state.soundEnabled) {
       try {
         AudioFx.playCompletionChime();
@@ -397,11 +569,21 @@
       }
     }
     persist();
+    if (completedSessionId && SessionStorage && typeof SessionStorage.clearActiveSession === 'function') {
+      try {
+        SessionStorage.clearActiveSession(storage, completedSessionId);
+      } catch (error) {
+        /* 忽略 */
+      }
+    }
+    activeSessionId = null;
+    cancelNativeCompletion(completedSessionId);
+    triggerCompletionHaptic();
     if (typeof globalThis !== 'undefined' && globalThis.PomodoroBondView && typeof globalThis.PomodoroBondView.onFocusCompleted === 'function') {
       try {
         globalThis.PomodoroBondView.onFocusCompleted({
           mode: state.completedMode || state.mode,
-          token: 'c' + (++completionEventSeq),
+          token: rewardToken,
           atMs: Date.now(),
           soundEnabled: state.soundEnabled,
         });
@@ -442,15 +624,25 @@
     const action = getPrimaryAction();
     if (action.kind === 'start' || action.kind === 'resume') {
       unlockAudioNow();
-      state = Core.startTimer(state, Date.now());
+      const now = Date.now();
+      if (state.status === 'idle' || !activeSessionId) {
+        activeSessionId = newSessionId(now);
+      }
+      state = Core.startTimer(state, now);
+      saveRunningSession(now);
+      scheduleNativeCompletion();
       persist();
       render();
       return;
     }
     if (action.kind === 'pause') {
-      state = Core.pauseTimer(state, Date.now());
+      const now = Date.now();
+      state = Core.pauseTimer(state, now);
       if (state.status === 'completed') {
         handleCompletion();
+      } else {
+        savePausedSession(now);
+        cancelNativeCompletion(activeSessionId);
       }
       persist();
       render();
@@ -458,8 +650,12 @@
     }
     if (action.kind === 'next') {
       unlockAudioNow();
+      const now = Date.now();
       state = Core.switchMode(state, action.next);
-      state = Core.startTimer(state, Date.now());
+      activeSessionId = newSessionId(now);
+      state = Core.startTimer(state, now);
+      saveRunningSession(now);
+      scheduleNativeCompletion();
       persist();
       render();
     }
@@ -470,6 +666,7 @@
       return;
     }
     state = Core.resetTimer(state);
+    clearActiveSession();
     persist();
     render();
   }
@@ -483,6 +680,7 @@
       return;
     }
     state = Core.skipPhase(state);
+    clearActiveSession();
     persist();
     render();
   }
@@ -500,6 +698,7 @@
       }
       // completed 态点击当前模式：关闭完成横幅并回到空闲态
       state = Core.switchMode(state, targetMode);
+      clearActiveSession();
       persist();
       render();
       return;
@@ -509,6 +708,7 @@
       return;
     }
     state = Core.switchMode(state, targetMode);
+    clearActiveSession();
     persist();
     render();
   }
@@ -519,8 +719,12 @@
     }
     const target = state.recommendedNextMode || Core.getRecommendedNextMode(state.mode, state.cycleCount);
     unlockAudioNow();
+    const now = Date.now();
     state = Core.switchMode(state, target);
-    state = Core.startTimer(state, Date.now());
+    activeSessionId = newSessionId(now);
+    state = Core.startTimer(state, now);
+    saveRunningSession(now);
+    scheduleNativeCompletion();
     persist();
     render();
   }
@@ -532,11 +736,16 @@
     if (state.mode === 'focus') {
       const target = state.cycleCount >= Core.CYCLE_TARGET ? 'shortBreak' : 'focus';
       unlockAudioNow();
+      const now = Date.now();
       state = Core.switchMode(state, target);
-      state = Core.startTimer(state, Date.now());
+      activeSessionId = newSessionId(now);
+      state = Core.startTimer(state, now);
+      saveRunningSession(now);
+      scheduleNativeCompletion();
     } else {
       // 休息结束后的「稍后再说」：回到专注空闲态，不自动开始
       state = Core.switchMode(state, 'focus');
+      clearActiveSession();
     }
     persist();
     render();
@@ -612,13 +821,53 @@
     return AudioFx.isNotificationSupported() && window.Notification.permission === 'granted';
   }
 
+  function isIosSafariUninstalledForHint() {
+    try {
+      const Pwa = typeof globalThis !== 'undefined' ? globalThis.PomodoroPwa : null;
+      if (Pwa && typeof Pwa.isIosSafariUninstalled === 'function') {
+        return Pwa.isIosSafariUninstalled();
+      }
+      const nav = window.navigator || {};
+      const ua = typeof nav.userAgent === 'string' ? nav.userAgent : '';
+      const ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && (nav.maxTouchPoints || 0) > 1);
+      const inApp = /MicroMessenger/i.test(ua) || /QQ\//i.test(ua);
+      return (
+        ios &&
+        !inApp &&
+        /Safari/i.test(ua) &&
+        !/(CriOS|FxiOS|EdgiOS)/i.test(ua) &&
+        nav.standalone !== true
+      );
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function getNotifyUnavailableHint() {
+    const protocol = (window.location && window.location.protocol) || '';
+    if (protocol === 'file:') {
+      return TEXT.notifyFileHint;
+    }
+    try {
+      if (typeof window.Notification !== 'undefined' && window.Notification.permission === 'denied') {
+        return TEXT.notifyDeniedHint;
+      }
+    } catch (error) {
+      /* 忽略 */
+    }
+    if (isIosSafariUninstalledForHint()) {
+      return TEXT.notifyIosHint;
+    }
+    return TEXT.notifyUnsupportedHint;
+  }
+
   function syncNotifyControl() {
     if (!AudioFx.isNotificationSupported()) {
       formNotifyChecked = false;
       settingsNotifyToggle.disabled = true;
       settingsNotifyToggle.checked = false;
       notifyHintEl.hidden = false;
-      notifyHintEl.textContent = TEXT.notifyInsecureHint;
+      notifyHintEl.textContent = getNotifyUnavailableHint();
       return;
     }
     if (window.Notification.permission === 'denied') {
@@ -736,6 +985,7 @@
     } else {
       state = Core.skipPhase(state);
     }
+    clearActiveSession();
     closeConfirmModal(true);
     persist();
     render();
@@ -838,7 +1088,7 @@
 
   function handleSoundTest() {
     try {
-      AudioFx.unlockAudio();
+      unlockAudioNow();
       AudioFx.playCompletionChime();
     } catch (error) {
       /* 试听失败不影响设置 */
@@ -983,8 +1233,57 @@
   }
 
   function handleVisibilityChange() {
-    if (!document.hidden) {
+    if (!state) {
+      return;
+    }
+    if (document.hidden) {
+      refreshSessionSnapshot();
+      return;
+    }
+    tryRecoverAudio();
+    handleTick();
+  }
+
+  function tryRecoverAudio() {
+    if (!audioUnlockedByGesture) {
+      return;
+    }
+    try {
+      if (AudioFx && typeof AudioFx.unlockAudio === 'function') {
+        AudioFx.unlockAudio();
+      }
+    } catch (error) {
+      /* 忽略 */
+    }
+  }
+
+  function handlePageHide() {
+    if (!state) {
+      return;
+    }
+    persist();
+    refreshSessionSnapshot();
+  }
+
+  function handlePageShow(event) {
+    if (event && event.persisted) {
+      tryRecoverAudio();
+    }
+    if (state) {
       handleTick();
+    }
+  }
+
+  function handleUserGestureAudio() {
+    hasUserActivation = true;
+    audioUnlockedByGesture = true;
+    tryRecoverAudio();
+  }
+
+  function handlePwaToast(event) {
+    const message = event && event.detail && event.detail.message;
+    if (typeof message === 'string' && message) {
+      showToast(message);
     }
   }
 
@@ -1040,17 +1339,63 @@
 
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('pwa:toast', handlePwaToast);
     window.addEventListener('focus', handleTick);
-    window.addEventListener('pagehide', persist);
-    window.addEventListener('beforeunload', persist);
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
+    document.addEventListener('pointerdown', handleUserGestureAudio, { passive: true });
+    document.addEventListener('touchstart', handleUserGestureAudio, { passive: true });
   }
 
   function init() {
     const persisted = Storage.loadPersistedState(storage, new Date());
     state = Core.createInitialState(persisted);
+    let restored = null;
+    if (SessionStorage && typeof SessionStorage.restoreOnLaunch === 'function') {
+      try {
+        restored = SessionStorage.restoreOnLaunch(storage, state, Date.now());
+        if (restored && restored.state) {
+          state = restored.state;
+        }
+        if (restored && restored.sessionId && !restored.settled) {
+          activeSessionId = restored.sessionId;
+        }
+      } catch (error) {
+        restored = null;
+      }
+    }
     bindEvents();
+    if (restored && restored.settled) {
+      pendingRestoredCompletion = { sessionId: restored.sessionId };
+      try {
+        persist();
+      } catch (error) {
+        /* 忽略 */
+      }
+    }
     render();
     window.setInterval(handleTick, TICK_INTERVAL_MS);
+    if (pendingRestoredCompletion) {
+      const finishRestored = function () {
+        const pending = pendingRestoredCompletion;
+        pendingRestoredCompletion = null;
+        if (!pending) {
+          return;
+        }
+        if (state.status === 'completed') {
+          activeSessionId = pending.sessionId;
+          handleCompletion();
+          render();
+          showToast(TEXT.toastRestoredCompleted);
+        }
+      };
+      if (document.readyState === 'complete') {
+        window.setTimeout(finishRestored, 0);
+      } else {
+        document.addEventListener('DOMContentLoaded', finishRestored, { once: true });
+      }
+    }
   }
 
   if (document.readyState === 'loading') {

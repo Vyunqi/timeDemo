@@ -104,6 +104,7 @@
   let formNotifyChecked = false;
   let lastAnnouncedKey = '';
   let sessionDateKey = Core.getLocalDateKey(new Date());
+  let completionEventSeq = 0;
 
   function resolveStorage() {
     try {
@@ -396,6 +397,18 @@
       }
     }
     persist();
+    if (typeof globalThis !== 'undefined' && globalThis.PomodoroBondView && typeof globalThis.PomodoroBondView.onFocusCompleted === 'function') {
+      try {
+        globalThis.PomodoroBondView.onFocusCompleted({
+          mode: state.completedMode || state.mode,
+          token: 'c' + (++completionEventSeq),
+          atMs: Date.now(),
+          soundEnabled: state.soundEnabled,
+        });
+      } catch (error) {
+        /* 好感发奖异常不阻塞计时主流程 */
+      }
+    }
   }
 
   function handleTick() {
@@ -685,7 +698,7 @@
     } else {
       confirmTitleEl.textContent = TEXT.confirmSkipTitle;
       confirmDescEl.textContent = state.mode === 'focus'
-        ? '跳过后本次专注不会计入今日番茄数，确定跳过吗？'
+        ? '跳过后本次专注不会计入今日番茄数，也不会获得零食与好感度，确定跳过吗？'
         : '确定提前结束当前休息并进入下一阶段吗？';
       confirmOkBtn.textContent = TEXT.confirmSkipOk;
       confirmCancelBtn.textContent = TEXT.confirmSkipCancel;

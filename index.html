@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="专注当下，张弛有度" />
+  <meta name="color-scheme" content="light" />
+  <meta name="theme-color" content="#FDF6F4" />
+  <title>番茄闹钟</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%3E%3Ccircle%20cx='12'%20cy='13.5'%20r='8'%20fill='%23D94E3B'/%3E%3Cpath%20d='M12%207c0-2%201-3.5%203-4.3M12%207c-.5-1.5-1.5-2.5-3-3'%20stroke='%235C9A62'%20stroke-width='1.8'%20stroke-linecap='round'%20fill='none'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script defer src="./src/timer-core.js"></script>
+  <script defer src="./src/storage.js"></script>
+  <script defer src="./src/audio.js"></script>
+  <script defer src="./src/app.js"></script>
+</head>
+<body data-testid="app-root" data-mode="focus" data-status="idle">
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" focusable="false">
+            <defs>
+              <linearGradient id="tomato-body-gradient" x1="4" y1="5" x2="19" y2="21" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stop-color="#F06A52" />
+                <stop offset="1" stop-color="#D24532" />
+              </linearGradient>
+            </defs>
+            <path d="M12 7.4c-4-2-8.8 1-8.8 5.9 0 4.3 3.6 7.5 8.8 7.5s8.8-3.2 8.8-7.5c0-4.9-4.8-7.9-8.8-5.9Z" fill="url(#tomato-body-gradient)" />
+            <path d="M12 7.6c-.1-2.2.8-3.9 2.8-4.9.2 1.6-.3 3-1.4 4.2" stroke="#5C9A62" stroke-width="1.6" stroke-linecap="round" />
+            <path d="M11.9 7.7c-.3-1.8-1.4-3.1-3.3-3.8-.1 1.4.3 2.6 1.3 3.6" stroke="#5C9A62" stroke-width="1.6" stroke-linecap="round" />
+            <path d="M12 7.8c-1.4-.5-2.9-.4-4.4.3M12 7.8c1.4-.5 2.9-.4 4.4.3" stroke="#5C9A62" stroke-width="1.6" stroke-linecap="round" />
+            <ellipse cx="8.7" cy="11.6" rx="1.5" ry="2.2" fill="#FFFFFF" fill-opacity="0.3" transform="rotate(-20 8.7 11.6)" />
+          </svg>
+        </span>
+        <h1 class="brand-title">番茄闹钟</h1>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" class="icon-btn" id="sound-toggle-btn" data-testid="sound-toggle-btn" aria-label="关闭提示音（M）" title="关闭提示音（M）" aria-pressed="false">
+          <svg class="icon icon-sound-on" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+            <path d="M11 5.5 6.8 9H3.6v6h3.2L11 18.5V5.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+            <path d="M15.2 9.2a4 4 0 0 1 0 5.6M17.9 6.6a7.6 7.6 0 0 1 0 10.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+          <svg class="icon icon-sound-off" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+            <path d="M11 5.5 6.8 9H3.6v6h3.2L11 18.5V5.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+            <path d="m15.4 9.6 5 4.8m0-4.8-5 4.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" id="settings-open-btn" data-testid="settings-open-btn" aria-label="基础设置" title="基础设置">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="3.1" stroke="currentColor" stroke-width="1.7" />
+            <path d="M12 2.9v2.3M12 18.8v2.3M21.1 12h-2.3M5.2 12H2.9M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6M18.4 18.4l-1.6-1.6M7.2 7.2 5.6 5.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="timer-card" aria-label="番茄闹钟计时器">
+      <div class="mode-tabs" id="mode-tabs" role="tablist" aria-label="计时模式" data-testid="mode-tabs">
+        <button type="button" class="mode-tab is-active" role="tab" id="tab-focus" data-testid="mode-focus" data-mode-target="focus" aria-selected="true" aria-controls="timer-panel">专注</button>
+        <button type="button" class="mode-tab" role="tab" id="tab-shortBreak" data-testid="mode-shortBreak" data-mode-target="shortBreak" aria-selected="false" aria-controls="timer-panel">短休息</button>
+        <button type="button" class="mode-tab" role="tab" id="tab-longBreak" data-testid="mode-longBreak" data-mode-target="longBreak" aria-selected="false" aria-controls="timer-panel">长休息</button>
+      </div>
+
+      <div class="timer-stage" id="timer-panel" role="tabpanel" aria-labelledby="tab-focus">
+        <div class="ring-wrap">
+          <svg class="progress-svg" viewBox="0 0 260 260" fill="none" aria-hidden="true" focusable="false">
+            <circle class="ring-outer" cx="130" cy="130" r="125" fill="none" stroke="var(--border-subtle)" stroke-width="1" stroke-dasharray="2 6" />
+            <circle class="ring-track" cx="130" cy="130" r="114" fill="none" stroke="var(--ring-track)" stroke-width="8" />
+            <circle class="ring-progress" data-testid="progress-ring" id="progress-ring" cx="130" cy="130" r="114" fill="none" stroke="var(--accent)" stroke-width="8" stroke-linecap="round" transform="rotate(-90 130 130)" stroke-dasharray="716.28" stroke-dashoffset="0" />
+          </svg>
+          <div class="ring-center">
+            <span class="status-badge" id="status-badge" data-testid="status-badge">准备专注</span>
+            <div class="timer-display" id="timer-display" data-testid="timer-display" role="timer" aria-label="剩余时间">25:00</div>
+            <div class="ring-sub" id="ring-sub">本轮进度 0 / 4</div>
+          </div>
+        </div>
+
+        <div class="completion-banner" id="completion-banner" data-testid="completion-banner" role="status" hidden>
+          <p class="completion-title" id="completion-title"></p>
+          <p class="completion-desc" id="completion-desc"></p>
+          <div class="completion-actions">
+            <button type="button" class="btn btn-solid btn-sm" id="completion-primary-btn" data-testid="completion-primary-btn">开始短休息</button>
+            <button type="button" class="btn btn-outline btn-sm" id="completion-secondary-btn" data-testid="completion-secondary-btn">再专注一轮</button>
+          </div>
+        </div>
+
+        <div class="controls">
+          <button type="button" class="ctrl-btn" id="reset-btn" data-testid="reset-btn" aria-label="重置当前计时（R）" title="重置当前计时（R）" disabled>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+              <path d="M4.8 9.2A7.8 7.8 0 1 1 4.2 14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M4.5 4.6v4.8h4.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button type="button" class="primary-btn" id="primary-action-btn" data-testid="primary-action-btn" aria-label="开始专注">开始专注</button>
+          <button type="button" class="ctrl-btn" id="skip-btn" data-testid="skip-btn" aria-label="跳过当前阶段（S）" title="跳过当前阶段（S）">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+              <path d="M6 5.8 15 12l-9 6.2V5.8Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+              <path d="M18.2 5.8v12.4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <footer class="stats">
+        <div class="today-count" id="today-count" data-testid="today-count">今日已完成 <strong class="today-count-value" id="today-count-value">0</strong> 个番茄</div>
+        <div class="cycle-wrap">
+          <div class="cycle-dots" id="cycle-dots" data-testid="cycle-dots" role="img" aria-label="本轮进度 0/4">
+            <span class="cycle-dot"></span>
+            <span class="cycle-dot"></span>
+            <span class="cycle-dot"></span>
+            <span class="cycle-dot"></span>
+          </div>
+          <span class="cycle-label" id="cycle-label" title="每完成 4 个番茄建议进入一次长休息">本轮 0/4</span>
+        </div>
+      </footer>
+    </main>
+
+    <p class="shortcuts">
+      <span><kbd>空格</kbd> 开始/暂停</span>
+      <span class="shortcut-sep" aria-hidden="true">·</span>
+      <span><kbd>R</kbd> 重置</span>
+      <span class="shortcut-sep" aria-hidden="true">·</span>
+      <span><kbd>S</kbd> 跳过</span>
+      <span class="shortcut-sep" aria-hidden="true">·</span>
+      <span><kbd>M</kbd> 静音</span>
+      <span class="shortcut-sep" aria-hidden="true">·</span>
+      <span><kbd>1/2/3</kbd> 切换模式</span>
+    </p>
+  </div>
+
+  <div class="modal-overlay overlay-sheet" id="settings-overlay" hidden>
+    <section class="modal-panel settings-modal" id="settings-modal" data-testid="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1">
+      <div class="modal-head">
+        <h2 class="modal-title" id="settings-title">基础设置</h2>
+        <button type="button" class="modal-close" id="settings-close-btn" aria-label="关闭设置" title="关闭设置">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+            <path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+      <form class="settings-form" id="settings-form" novalidate>
+        <fieldset class="form-group">
+          <legend class="group-title">时长设置（分钟）</legend>
+          <div class="duration-grid">
+            <div class="field">
+              <label class="field-label" for="input-focus">专注时长</label>
+              <input class="field-input" id="input-focus" data-testid="input-focus" name="focus" type="number" inputmode="numeric" min="1" max="90" step="1" value="25" autocomplete="off" aria-describedby="error-focus" />
+              <p class="field-error" id="error-focus" data-error-for="focus" aria-live="polite"></p>
+            </div>
+            <div class="field">
+              <label class="field-label" for="input-shortBreak">短休息时长</label>
+              <input class="field-input" id="input-shortBreak" data-testid="input-shortBreak" name="shortBreak" type="number" inputmode="numeric" min="1" max="60" step="1" value="5" autocomplete="off" aria-describedby="error-shortBreak" />
+              <p class="field-error" id="error-shortBreak" data-error-for="shortBreak" aria-live="polite"></p>
+            </div>
+            <div class="field">
+              <label class="field-label" for="input-longBreak">长休息时长</label>
+              <input class="field-input" id="input-longBreak" data-testid="input-longBreak" name="longBreak" type="number" inputmode="numeric" min="1" max="90" step="1" value="15" autocomplete="off" aria-describedby="error-longBreak" />
+              <p class="field-error" id="error-longBreak" data-error-for="longBreak" aria-live="polite"></p>
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset class="form-group">
+          <legend class="group-title">声音与提醒</legend>
+          <div class="setting-list">
+            <div class="setting-row">
+              <div class="setting-info">
+                <span class="setting-label">阶段结束提示音</span>
+              </div>
+              <div class="setting-controls">
+                <button type="button" class="text-btn" id="setting-sound-test" data-testid="setting-sound-test">试听</button>
+                <label class="toggle">
+                  <input class="toggle-input" id="setting-sound-toggle" data-testid="setting-sound-toggle" type="checkbox" aria-label="阶段结束提示音" />
+                  <span class="toggle-track" aria-hidden="true"></span>
+                </label>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <span class="setting-label">浏览器桌面通知</span>
+                <p class="setting-hint" id="notify-hint" hidden></p>
+              </div>
+              <div class="setting-controls">
+                <label class="toggle">
+                  <input class="toggle-input" id="setting-notify-toggle" data-testid="setting-notify-toggle" type="checkbox" aria-label="浏览器桌面通知" />
+                  <span class="toggle-track" aria-hidden="true"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </fieldset>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost btn-quiet" id="settings-reset-default" data-testid="settings-reset-default">恢复默认</button>
+          <div class="modal-actions-right">
+            <button type="button" class="btn btn-ghost" id="settings-cancel-btn">取消</button>
+            <button type="submit" class="btn btn-solid" id="settings-save-btn" data-testid="settings-save-btn">保存设置</button>
+          </div>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <div class="modal-overlay" id="confirm-overlay" hidden>
+    <section class="modal-panel confirm-modal" id="confirm-modal" data-testid="confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-desc" tabindex="-1">
+      <h2 class="modal-title" id="confirm-title">切换计时模式？</h2>
+      <p class="confirm-desc" id="confirm-desc"></p>
+      <div class="confirm-actions">
+        <button type="button" class="btn btn-ghost btn-lg" id="confirm-cancel-btn" data-testid="confirm-cancel-btn">继续当前计时</button>
+        <button type="button" class="btn btn-solid btn-lg" id="confirm-ok-btn" data-testid="confirm-ok-btn">确认切换</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast" data-testid="toast" role="status" aria-live="polite"></div>
+  <div class="sr-only" id="sr-announcer" data-testid="sr-announcer" aria-live="polite"></div>
+</body>
+</html>

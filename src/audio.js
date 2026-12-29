@@ -57,13 +57,18 @@
     return audioContext;
   }
 
+  // iOS Safari 切后台/来电后 AudioContext 会进入 interrupted，与 suspended 一并在用户轻触或回前台时尝试恢复
+  function needsResume(ctx) {
+    return !!ctx && (ctx.state === 'suspended' || ctx.state === 'interrupted');
+  }
+
   function unlockAudio() {
     const ctx = getAudioContext();
     if (!ctx) {
       return Promise.resolve(false);
     }
     try {
-      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      if (needsResume(ctx) && typeof ctx.resume === 'function') {
         return Promise.resolve(ctx.resume()).then(function () {
           return true;
         }).catch(function () {
@@ -103,12 +108,14 @@
   }
 
   function playCompletionChime() {
-    const ctx = getAudioContext();
+    // 仅在本次页面会话已通过用户手势解锁（audioContext 已存在）后播放，
+    // 避免后台恢复等非手势场景触发浏览器自动播放策略警告
+    const ctx = audioContext;
     if (!ctx) {
       return Promise.resolve(false);
     }
     try {
-      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      if (needsResume(ctx) && typeof ctx.resume === 'function') {
         return Promise.resolve(ctx.resume()).then(function () {
           return scheduleChime(ctx);
         }).catch(function () {
@@ -175,12 +182,12 @@
   }
 
   function playScheduledSound(scheduler) {
-    const ctx = getAudioContext();
+    const ctx = audioContext;
     if (!ctx) {
       return Promise.resolve(false);
     }
     try {
-      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      if (needsResume(ctx) && typeof ctx.resume === 'function') {
         return Promise.resolve(ctx.resume()).then(function () {
           return scheduler(ctx);
         }).catch(function () {
@@ -217,9 +224,9 @@
       window.location.protocol !== 'file:';
   }
 
-  function sendBrowserNotification(title, body) {
+  function showLegacyNotification(title, body) {
     try {
-      if (!isNotificationSupported()) {
+      if (typeof window === 'undefined' || !window.Notification) {
         return false;
       }
       const NotificationApi = window.Notification;
@@ -231,6 +238,60 @@
         tag: NOTIFICATION_TAG,
       });
       return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function sendBrowserNotification(title, body) {
+    try {
+      if (!isNotificationSupported()) {
+        return false;
+      }
+      const NotificationApi = window.Notification;
+      if (NotificationApi.permission !== 'granted') {
+        return false;
+      }
+      // 移动端（Android Chrome / iOS 主屏 PWA）页面级 new Notification() 会被拒绝，优先走已激活 SW 的 showNotification
+      let registrationPromise = null;
+      try {
+        const nav = window.navigator;
+        if (nav && nav.serviceWorker && typeof nav.serviceWorker.getRegistration === 'function') {
+          registrationPromise = nav.serviceWorker.getRegistration();
+        }
+      } catch (error) {
+        registrationPromise = null;
+      }
+      if (!registrationPromise || typeof registrationPromise.then !== 'function') {
+        return showLegacyNotification(title, body);
+      }
+      return Promise.resolve(registrationPromise)
+        .then(function (registration) {
+          if (registration && registration.active && typeof registration.showNotification === 'function') {
+            try {
+              return Promise.resolve(
+                registration.showNotification(String(title || ''), {
+                  body: String(body || ''),
+                  tag: NOTIFICATION_TAG,
+                  icon: './icons/icon-192.png',
+                  badge: './icons/icon-192.png',
+                  vibrate: [160, 80, 160],
+                  renotify: true,
+                })
+              ).then(function () {
+                return true;
+              }).catch(function () {
+                return showLegacyNotification(title, body);
+              });
+            } catch (error) {
+              return showLegacyNotification(title, body);
+            }
+          }
+          return showLegacyNotification(title, body);
+        })
+        .catch(function () {
+          return showLegacyNotification(title, body);
+        });
     } catch (error) {
       return false;
     }

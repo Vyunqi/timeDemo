@@ -522,7 +522,12 @@
     const rx = state.reaction;
     if (!rx || rx.type !== 'eat' || !rx.treat || rx.treat.bites <= 0) return;
     if (rx.treat.waitDomFly && rx.treat.waitDomFly > 0) return;
-    const treat = Pixels.TREATS[rx.treat.id];
+    const treat =
+      Pixels && typeof Pixels.getTreat === 'function'
+        ? Pixels.getTreat(rx.treat.id)
+        : Pixels && Pixels.TREATS
+          ? Pixels.TREATS[rx.treat.id]
+          : null;
     if (!treat) return;
     drawPixelGrid(
       ctx,
@@ -562,7 +567,10 @@
       } else if (p.kind === 'note') {
         drawGlyph(ctx, NOTE_GRID, px - 2, py - 2, p.color || '#D96B59');
       } else if (p.kind === 'star') {
-        drawSparkle(ctx, px - 1, py - 1, { g: '#F6C453', r: '#FFF3B8' });
+        drawSparkle(ctx, px - 1, py - 1, {
+          g: p.color || '#F6C453',
+          r: p.color ? '#FFFDF6' : '#FFF3B8',
+        });
       } else {
         ctx.fillStyle = p.color || '#F6C453';
         ctx.fillRect(px, py, 2, 2);
@@ -1184,7 +1192,8 @@
     if (!isValidReactionTypeLocal(type) || !avatarBtn || !initialized) return false;
     const opts = options || {};
     const priority = getReactionPriorityLocal(type);
-    if (activeReaction && priority < activeReaction.priority) {
+    const forceOverride = Boolean(payload && typeof payload === 'object' && payload.force === true);
+    if (activeReaction && priority < activeReaction.priority && !forceOverride) {
       return false;
     }
     const safePayload = payload && typeof payload === 'object' ? payload : null;
@@ -1214,6 +1223,9 @@
         combo: safePayload && typeof safePayload.combo === 'number' ? safePayload.combo : undefined,
         domFly: Boolean(safePayload && safePayload.domFly === true),
         handoffMs: safePayload && typeof safePayload.handoffMs === 'number' ? safePayload.handoffMs : undefined,
+        allowSignaturePreview: Boolean(safePayload && safePayload.allowSignaturePreview === true),
+        allowReactionPreview: Boolean(safePayload && safePayload.allowReactionPreview === true),
+        fx: safePayload && typeof safePayload.fx === 'string' ? safePayload.fx : undefined,
       });
       requestRender();
     }

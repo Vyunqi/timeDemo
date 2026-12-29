@@ -336,13 +336,13 @@ test('bond-feedback: 既有 bond-core 契约保持原样（LEVELS/getModifiers/g
     'basic-feed',
     'basic-focus-feedback',
   ]);
-  assert.equal(Core.getProgress(84).percent, 99);
-  assert.equal(Core.getProgress(84).text, '84/85');
-  assert.equal(Core.getProgress(999).text, '85 · MAX');
+  assert.equal(Core.getProgress(179).percent, 99);
+  assert.equal(Core.getProgress(179).text, '179/180');
+  assert.equal(Core.getProgress(999).text, '180 · MAX');
   assert.equal(Core.getLevelUpLine(2), '升到【亲密】啦！戴上闪亮小挂饰，你的每次专注我都超开心！');
-  const feed = Core.applyFeed(Core.normalizeState({ treats: 3, activePetId: 'cat', pets: { cat: { affection: 6, fedCount: 0, focusCompletedCount: 0 } } }), { atMs: 1000 });
+  const feed = Core.applyFeed(Core.normalizeState({ treats: 3, activePetId: 'cat', pets: { cat: { affection: 12, fedCount: 0, focusCompletedCount: 0 } } }), { atMs: 1000 });
   assert.equal(feed.ok, true);
-  assert.equal(feed.affectionAfter, 12);
+  assert.equal(feed.affectionAfter, 18);
   assert.equal(feed.levelIndexAfter, 1);
   assert.equal(feed.leveledUp, true);
 });
@@ -563,5 +563,5 @@ test('bond-feedback: 视图层 Node 无 DOM require 冒烟与新 API 安全兜�
   assert.deepEqual(view.levelPerks.accessories, []);
   assert.ok(Array.isArray(view.unlockedBehaviors));
   assert.equal(typeof view.cooldownRemainingMs, 'number');
-  assert.equal(view.progress.text, '4/12');
+  assert.equal(view.progress.text, '4/18');
 });

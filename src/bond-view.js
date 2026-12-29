@@ -88,6 +88,8 @@
   const LEVELUP_SAY_DURATION_MS = 3600;
   const PET_SAY_DURATION_MS = 2800;
   const FEED_REACTION_DURATION_MS = 1680;
+  const SPECIAL_EAT_DURATION_MS = 1600;
+  const SPECIAL_SAY_DURATION_MS = 3400;
   const FEED_FLY_DURATION_MS = 280;
   const FEED_HANDOFF_MS = 280;
   const CEREMONY_AUTO_HIDE_MS = 4200;
@@ -153,6 +155,9 @@
           nodeState = result.state;
         }
         return result;
+      },
+      feedSpecialTreat: function () {
+        return { ok: false, reason: 'unavailable', state: Core ? nodeState : null };
       },
       getView: function (speciesId) {
         if (!Core || !nodeState) {
@@ -269,6 +274,10 @@
   let activeFxHeartNodes = 0;
   let shakeTimer = null;
   let treatPopTimer = null;
+  let pendingSpecialFeed = null;
+  let pendingSpecialFeedTimer = null;
+  let specialFxTagEl = null;
+  let specialFxTagTimer = null;
   let progressTimers = [];
   let progressAnimSeq = 0;
   let progressAnimLock = false;
@@ -322,7 +331,10 @@
     const fallbackId = Pixels && Pixels.TREAT_BY_SPECIES ? Pixels.TREAT_BY_SPECIES[currentSpecies] : 'driedFish';
     const treat =
       Pixels && Pixels.TREATS
-        ? Pixels.TREATS[treatId] || Pixels.TREATS[fallbackId] || Pixels.TREATS.driedFish
+        ? (Pixels.getTreat && Pixels.getTreat(treatId)) ||
+          Pixels.TREATS[treatId] ||
+          Pixels.TREATS[fallbackId] ||
+          Pixels.TREATS.driedFish
         : null;
     if (!treat) return '';
     const width = widthPx || 28;
@@ -546,8 +558,19 @@
      跨区飞零食 / DOM 像素爱心弧线 / 数字滚动 / 进度条仪式动画
      ====================================================================== */
 
-  function launchFlyingTreat(landX, stageInfo) {
-    if (isReducedMotionNow() || !fxLayerEl || !feedBtn || !canvasEl || !zoneEl) return;
+  function launchFlyingTreat(landX, stageInfo, options) {
+    const opt = options && typeof options === 'object' ? options : {};
+    const customSourceRect =
+      opt.sourceRect && typeof opt.sourceRect === 'object'
+        ? {
+            left: opt.sourceRect.left,
+            top: opt.sourceRect.top,
+            width: opt.sourceRect.width,
+            height: opt.sourceRect.height,
+          }
+        : null;
+    if (isReducedMotionNow() || !fxLayerEl || !canvasEl || !zoneEl) return;
+    if (!customSourceRect && !feedBtn) return;
     if (typeof landX !== 'number' || !isFinite(landX)) return;
     const logicalWidth =
       stageInfo && typeof stageInfo.logicalWidth === 'number' && stageInfo.logicalWidth > 0
@@ -558,7 +581,7 @@
     const deskTopY = Pixels && Pixels.DESK_TOP_Y ? Pixels.DESK_TOP_Y : 28;
     const logicalHeight = Pixels && Pixels.STAGE_LOGICAL_HEIGHT ? Pixels.STAGE_LOGICAL_HEIGHT : 36;
     const zRect = zoneEl.getBoundingClientRect();
-    const bRect = feedBtn.getBoundingClientRect();
+    const bRect = customSourceRect || feedBtn.getBoundingClientRect();
     const cRect = canvasEl.getBoundingClientRect();
     const sx = bRect.left + bRect.width * 0.5 - zRect.left - 14;
     const sy = bRect.top + bRect.height * 0.4 - zRect.top - 10;
@@ -567,13 +590,17 @@
     const ey = cRect.top - zRect.top + cRect.height * ((deskTopY - 5) / logicalHeight) - 10;
     const cx = (sx + ex) * 0.5 + 16;
     const cy = Math.min(sy, ey) - 54;
-    const treatId = Core.getTreatId(currentSpecies);
+    const treatId =
+      typeof opt.treatId === 'string' && Pixels && typeof Pixels.getTreat === 'function' && Pixels.getTreat(opt.treatId)
+        ? opt.treatId
+        : Core.getTreatId(currentSpecies);
+    const widthPx = typeof opt.widthPx === 'number' && opt.widthPx > 0 ? opt.widthPx : 28;
 
     const el = document.createElement('div');
     el.className = 'pet-fly-treat';
     el.style.cssText =
       'position:absolute;left:0;top:0;will-change:transform,opacity;pointer-events:none;';
-    el.innerHTML = buildTreatPixelSvg(treatId, 28);
+    el.innerHTML = buildTreatPixelSvg(treatId, widthPx);
     fxLayerEl.appendChild(el);
 
     const start = performance.now();
@@ -615,7 +642,7 @@
     return null;
   }
 
-  function launchPixelHeartsToHud(count) {
+  function launchPixelHeartsToHud(count, palette) {
     if (isReducedMotionNow() || !fxLayerEl || !zoneEl || !canvasEl || !progressEl) return;
     const requested = Math.max(1, Math.min(5, Math.floor(count || 3)));
     const allowed = Math.max(0, Math.min(requested, MAX_FX_HEART_NODES - activeFxHeartNodes));
@@ -640,25 +667,45 @@
     const sy = cRect.top - zRect.top + cRect.height * 0.38;
     const ex = pRect.left - zRect.left + pRect.width * 0.55;
     const ey = pRect.top - zRect.top + pRect.height * 0.5;
-    const heartSvg =
-      '<svg width="14" height="12" viewBox="0 0 7 6" shape-rendering="crispEdges" aria-hidden="true" focusable="false">' +
-      '<rect x="1" y="0" width="2" height="1" fill="#5A392B"/>' +
-      '<rect x="4" y="0" width="2" height="1" fill="#5A392B"/>' +
-      '<rect x="0" y="1" width="1" height="2" fill="#5A392B"/>' +
-      '<rect x="6" y="1" width="1" height="2" fill="#5A392B"/>' +
-      '<rect x="1" y="1" width="5" height="2" fill="#E86161"/>' +
-      '<rect x="1" y="1" width="1" height="1" fill="#FFAEAE"/>' +
-      '<rect x="1" y="3" width="5" height="1" fill="#E86161"/>' +
-      '<rect x="2" y="4" width="3" height="1" fill="#E86161"/>' +
-      '<rect x="3" y="5" width="1" height="1" fill="#5A392B"/>' +
-      '</svg>';
+    function makeHeartSvg(fillColor, highlightColor) {
+      return (
+        '<svg width="14" height="12" viewBox="0 0 7 6" shape-rendering="crispEdges" aria-hidden="true" focusable="false">' +
+        '<rect x="1" y="0" width="2" height="1" fill="#5A392B"/>' +
+        '<rect x="4" y="0" width="2" height="1" fill="#5A392B"/>' +
+        '<rect x="0" y="1" width="1" height="2" fill="#5A392B"/>' +
+        '<rect x="6" y="1" width="1" height="2" fill="#5A392B"/>' +
+        '<rect x="1" y="1" width="5" height="2" fill="' +
+        fillColor +
+        '"/>' +
+        '<rect x="1" y="1" width="1" height="1" fill="' +
+        highlightColor +
+        '"/>' +
+        '<rect x="1" y="3" width="5" height="1" fill="' +
+        fillColor +
+        '"/>' +
+        '<rect x="2" y="4" width="3" height="1" fill="' +
+        fillColor +
+        '"/>' +
+        '<rect x="3" y="5" width="1" height="1" fill="#5A392B"/>' +
+        '</svg>'
+      );
+    }
 
     for (let i = 0; i < allowed; i++) {
+      const colorSpec = Array.isArray(palette) && palette.length ? palette[i % palette.length] : null;
+      let fillColor = '#E86161';
+      let highlightColor = '#FFAEAE';
+      if (typeof colorSpec === 'string') {
+        fillColor = colorSpec;
+      } else if (colorSpec && typeof colorSpec === 'object') {
+        if (typeof colorSpec.fill === 'string') fillColor = colorSpec.fill;
+        if (typeof colorSpec.highlight === 'string') highlightColor = colorSpec.highlight;
+      }
       const el = document.createElement('div');
       el.className = 'pet-fly-heart';
       el.style.cssText =
         'position:absolute;left:0;top:0;will-change:transform,opacity;pointer-events:none;';
-      el.innerHTML = heartSvg;
+      el.innerHTML = makeHeartSvg(fillColor, highlightColor);
       fxLayerEl.appendChild(el);
       activeFxHeartNodes += 1;
       const delay = i * 75;
@@ -1027,13 +1074,16 @@
     scheduleCooldownReRender(remaining);
   }
 
-  function showFloatTip(text, isCombo) {
+  function showFloatTip(text, isCombo, isSpecial) {
     if (!floatTipEl) return;
     floatTipEl.textContent = text;
-    floatTipEl.classList.remove('is-visible', 'is-combo');
+    floatTipEl.classList.remove('is-visible', 'is-combo', 'is-special');
     void floatTipEl.offsetWidth;
     if (isCombo) {
       floatTipEl.classList.add('is-combo');
+    }
+    if (isSpecial) {
+      floatTipEl.classList.add('is-special');
     }
     floatTipEl.classList.add('is-visible');
     if (floatTipTimer) {
@@ -1122,6 +1172,10 @@
       window.clearTimeout(focusLevelUpTimer);
       focusLevelUpTimer = null;
     }
+    if (pendingSpecialFeedTimer) {
+      window.clearTimeout(pendingSpecialFeedTimer);
+      pendingSpecialFeedTimer = null;
+    }
   }
 
   function persistState() {
@@ -1159,12 +1213,16 @@
      投喂两段式编排
      ====================================================================== */
 
-  function scheduleFeedLevelUp(prevLevel, newLevel, treatName, result) {
+  function scheduleFeedLevelUp(prevLevel, newLevel, treatName, result, delayMs) {
     if (levelUpTimer) {
       window.clearTimeout(levelUpTimer);
       levelUpTimer = null;
     }
     const speciesAtFeed = currentSpecies;
+    const delay =
+      typeof delayMs === 'number' && isFinite(delayMs) && delayMs >= 0
+        ? Math.floor(delayMs)
+        : FEED_LEVELUP_DELAY_MS;
     levelUpTimer = window.setTimeout(function () {
       levelUpTimer = null;
       if (!initialized || currentSpecies !== speciesAtFeed) return;
@@ -1236,7 +1294,7 @@
         treatName: treatName,
         leveledUp: true,
       });
-    }, FEED_LEVELUP_DELAY_MS);
+    }, delay);
   }
 
   function attemptFeed(options) {
@@ -1440,6 +1498,414 @@
         result: null,
       };
     }
+  }
+
+  /* ======================================================================
+     特殊零食投喂编排（商店专属库存由 shop-view 管理，本模块负责好感/吃播/特效）
+     ====================================================================== */
+
+  function getSpecialTreatMeta(treatId) {
+    if (!Pixels || typeof treatId !== 'string' || !treatId) return null;
+    if (
+      Pixels.EXTRA_TREATS &&
+      Object.prototype.hasOwnProperty.call(Pixels.EXTRA_TREATS, treatId)
+    ) {
+      return Pixels.EXTRA_TREATS[treatId];
+    }
+    return null;
+  }
+
+  function getSpecialSpeech(treatId, species) {
+    const treat = getSpecialTreatMeta(treatId);
+    if (!treat) return '';
+    if (Array.isArray(treat.surpriseLines) && treat.surpriseLines.length > 0) {
+      const index = Math.floor(Math.random() * treat.surpriseLines.length);
+      return treat.surpriseLines[Math.max(0, Math.min(treat.surpriseLines.length - 1, index))];
+    }
+    if (treat.speeches && typeof treat.speeches[species] === 'string') {
+      return treat.speeches[species];
+    }
+    if (treat.speeches && typeof treat.speeches.cat === 'string') {
+      return treat.speeches.cat;
+    }
+    return treat.name || treatId;
+  }
+
+  function ensureSpecialFxTag() {
+    if (specialFxTagEl) return specialFxTagEl;
+    if (typeof document === 'undefined') return null;
+    const host =
+      document.getElementById('pet-avatar-btn') ||
+      zoneEl ||
+      panelEl;
+    if (!host) return null;
+    const span = document.createElement('span');
+    span.className = 'shop-fx-tag';
+    span.id = 'pet-fx-tag';
+    span.setAttribute('data-testid', 'pet-fx-tag');
+    span.setAttribute('aria-hidden', 'true');
+    host.appendChild(span);
+    specialFxTagEl = span;
+    return span;
+  }
+
+  function showSpecialFxTag(text) {
+    const el = ensureSpecialFxTag();
+    if (!el) return;
+    el.textContent = text;
+    el.classList.add('is-visible');
+    if (specialFxTagTimer) {
+      window.clearTimeout(specialFxTagTimer);
+      specialFxTagTimer = null;
+    }
+    specialFxTagTimer = window.setTimeout(function () {
+      specialFxTagTimer = null;
+      if (specialFxTagEl) {
+        specialFxTagEl.classList.remove('is-visible');
+      }
+    }, 2200);
+  }
+
+  function triggerSpecialReaction(type, payload, speciesAtFeed, result) {
+    try {
+      if (!PetView || typeof PetView.triggerReaction !== 'function') return false;
+      const prevLevel = result && result.levelBefore ? result.levelBefore : null;
+      const mods = prevLevel && prevLevel.modifiers ? prevLevel.modifiers : null;
+      const fullPayload = Object.assign(
+        {
+          species: speciesAtFeed,
+          speech: false,
+          levelIndex: prevLevel ? prevLevel.index : 0,
+          tier: mods ? mods.tier : 0,
+          actionBoost: mods ? mods.actionBoost : 1,
+          aura: mods ? mods.aura : 'none',
+        },
+        payload || {}
+      );
+      return PetView.triggerReaction(type, fullPayload);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function clearPendingSpecialFeed() {
+    if (pendingSpecialFeedTimer) {
+      window.clearTimeout(pendingSpecialFeedTimer);
+      pendingSpecialFeedTimer = null;
+    }
+    pendingSpecialFeed = null;
+  }
+
+  function settleSpecialFeed() {
+    const pending = pendingSpecialFeed;
+    if (!pending) return;
+    pendingSpecialFeed = null;
+    if (pendingSpecialFeedTimer) {
+      window.clearTimeout(pendingSpecialFeedTimer);
+      pendingSpecialFeedTimer = null;
+    }
+    if (!initialized) return;
+
+    const result = pending.result;
+    const treat = pending.treat;
+    const treatName = pending.treatName || treat.name || pending.treatId;
+    const species = pending.species || currentSpecies;
+    const reduced = isReducedMotionNow();
+    const soundOn = pending.soundOn !== false && isSoundOnFromToggle();
+    const effect = treat.effect || '';
+
+    renderPanel({ skipProgress: true });
+    animateAffectionNumber(result.affectionBefore, result.affectionAfter, result.leveledUp);
+    animateProgressGain(result.affectionBefore, result.affectionAfter, result.leveledUp);
+    showFloatTip('⭐ ' + treatName + ' · +' + result.gainedAffection + ' 好感', false, true);
+    announce(
+      '已喂' +
+        treatName +
+        '，好感度 +' +
+        result.gainedAffection +
+        '，当前好感 ' +
+        result.affectionAfter +
+        '，等级 ' +
+        Core.getLevelBadgeText(result.levelAfter.index)
+    );
+
+    let heartCount = 4;
+    let heartPalette = null;
+    if (effect === 'doubleHeart') {
+      heartCount = 4;
+      if (soundOn) {
+        playSoundSafely('playTreatFeedback', {
+          variant: 'feed',
+          combo: 1,
+          levelIndex: result.levelAfter.index,
+          species: species,
+        });
+      }
+      if (!reduced) {
+        showSpecialFxTag('💗 ' + treatName + ' · 双倍爱心爆发！');
+        triggerSpecialReaction(
+          'pet',
+          { force: true, fx: 'doubleHeart', speech: false, durationMs: 1200 },
+          species,
+          result
+        );
+      }
+    } else if (effect === 'signature') {
+      heartCount = 4;
+      if (soundOn) {
+        playSoundSafely('playTreatFeedback', {
+          variant: 'signature',
+          combo: 1,
+          levelIndex: result.levelAfter.index,
+          species: species,
+        });
+      }
+      if (!reduced) {
+        const sigMeta =
+          Pixels && Pixels.SPECIES_SIGNATURE_META ? Pixels.SPECIES_SIGNATURE_META[species] : null;
+        showSpecialFxTag(
+          '⭐ 蜂蜜星光 · 触发「' + (sigMeta && sigMeta.name ? sigMeta.name : '招牌动作') + '」！'
+        );
+        triggerSpecialReaction(
+          'signature',
+          {
+            force: true,
+            allowSignaturePreview: true,
+            allowReactionPreview: true,
+            fx: 'signature',
+            speech: false,
+            durationMs: 1750,
+          },
+          species,
+          result
+        );
+      }
+    } else if (effect === 'rainbowRain') {
+      heartCount = 5;
+      heartPalette = ['#E85A64', '#F6C453', '#6CB374', '#6CA6DC', '#D87BB8', '#F49BB8'];
+      if (soundOn) {
+        playSoundSafely('playTreatFeedback', {
+          variant: 'specialMagic',
+          combo: 1,
+          levelIndex: result.levelAfter.index,
+          species: species,
+        });
+      }
+      if (!reduced) {
+        showSpecialFxTag('🌈 彩虹马卡龙 · 满屏彩虹星心雨！');
+        triggerSpecialReaction(
+          'heartPose',
+          {
+            force: true,
+            allowReactionPreview: true,
+            fx: 'rainbowRain',
+            speech: false,
+            durationMs: 1600,
+          },
+          species,
+          result
+        );
+      }
+    } else if (effect === 'goldenFeast') {
+      heartCount = 5;
+      if (soundOn) {
+        playSoundSafely('playTreatFeedback', {
+          variant: 'specialFeast',
+          combo: 1,
+          levelIndex: result.levelAfter.index,
+          species: species,
+        });
+      }
+      if (!reduced) {
+        showSpecialFxTag('🍱 黄金豪华便当 · 金色星屑大欢呼！');
+        const levelIdx = result.levelBefore ? result.levelBefore.index : 0;
+        triggerSpecialReaction(
+          levelIdx >= 4 ? 'parade' : 'celebrate',
+          {
+            force: true,
+            allowReactionPreview: true,
+            fx: 'goldenFeast',
+            speech: false,
+            durationMs: 2200,
+          },
+          species,
+          result
+        );
+      }
+    }
+
+    if (result.leveledUp) {
+      scheduleFeedLevelUp(
+        result.levelBefore,
+        result.levelAfter,
+        treatName,
+        result,
+        reduced ? 10 : 900
+      );
+    }
+    launchPixelHeartsToHud(heartCount, heartPalette);
+    dispatchBondChanged({
+      type: 'specialFeed',
+      species: species,
+      specialTreatId: pending.treatId,
+      treatName: treatName,
+      effect: effect,
+      gainedAffection: result.gainedAffection,
+      gainedTreats: 0,
+      affectionBefore: result.affectionBefore,
+      affectionAfter: result.affectionAfter,
+      leveledUp: result.leveledUp,
+      levelIndex: result.levelAfter.index,
+      levelName: result.levelAfter.name,
+    });
+  }
+
+  function feedSpecialTreat(payload) {
+    if (!initialized) {
+      if (!ensureInitialized()) {
+        return { ok: false, reason: 'not-ready', state: bondState };
+      }
+    }
+    const event = payload && typeof payload === 'object' ? payload : {};
+    const treatId = typeof event.treatId === 'string' ? event.treatId : '';
+    const treat = getSpecialTreatMeta(treatId);
+    if (!treat) {
+      return { ok: false, reason: 'invalid-treat', state: bondState };
+    }
+    const pixelId =
+      typeof event.pixelId === 'string' && event.pixelId ? event.pixelId : treat.id || treatId;
+    const affectionGain =
+      typeof event.affectionGain === 'number' && isFinite(event.affectionGain)
+        ? event.affectionGain
+        : treat.affectionGain;
+    const treatName =
+      typeof event.treatName === 'string' && event.treatName.trim()
+        ? event.treatName
+        : treat.name || treatId;
+    const now = Date.now();
+    const result = Core.applySpecialFeed(bondState, {
+      treatId: treatId,
+      treatName: treatName,
+      affectionGain: affectionGain,
+      atMs: now,
+    });
+    if (!result.ok) {
+      return result;
+    }
+    if (pendingSpecialFeed) {
+      settleSpecialFeed();
+    }
+
+    const speciesAtFeed = currentSpecies;
+    const speech =
+      typeof event.speech === 'string' && event.speech.trim()
+        ? event.speech
+        : getSpecialSpeech(treatId, speciesAtFeed);
+    const soundOn = event.soundEnabled === false ? false : isSoundOnFromToggle();
+    const reduced = isReducedMotionNow();
+
+    bondState = result.state;
+    persistState();
+
+    try {
+      if (PetView && typeof PetView.setModifiers === 'function') {
+        PetView.setModifiers(Core.getModifiers(result.levelBefore.index));
+      }
+    } catch (error) {
+      /* 忽略 */
+    }
+
+    if (soundOn) {
+      unlockAndPlay('playTreatFeedback', {
+        combo: 1,
+        levelIndex: result.levelBefore.index,
+        species: speciesAtFeed,
+      });
+    }
+
+    let sourceRect = null;
+    if (event.sourceRect && typeof event.sourceRect === 'object') {
+      const left = Number(event.sourceRect.left);
+      const top = Number(event.sourceRect.top);
+      const width = Number(event.sourceRect.width);
+      const height = Number(event.sourceRect.height);
+      if (isFinite(left) && isFinite(top) && isFinite(width) && isFinite(height) && width > 0) {
+        sourceRect = { left: left, top: top, width: width, height: height };
+      }
+    }
+
+    pendingSpecialFeed = {
+      result: result,
+      treat: treat,
+      treatId: treatId,
+      pixelId: pixelId,
+      treatName: treatName,
+      species: speciesAtFeed,
+      soundOn: soundOn,
+      startedAt: now,
+    };
+
+    const domFly = !reduced && !!sourceRect;
+    let reactionStarted = false;
+    try {
+      if (PetView && typeof PetView.triggerReaction === 'function') {
+        reactionStarted = PetView.triggerReaction('eat', {
+          species: speciesAtFeed,
+          treatName: treatName,
+          treatId: pixelId,
+          speech: false,
+          gained: result.gainedAffection,
+          gainedTreats: 0,
+          treats: bondState.treats,
+          affection: result.affectionAfter,
+          levelIndex: result.levelBefore.index,
+          levelName: result.levelBefore.name,
+          tier: result.levelBefore.modifiers ? result.levelBefore.modifiers.tier : 0,
+          actionBoost: result.levelBefore.modifiers ? result.levelBefore.modifiers.actionBoost : 1,
+          aura: result.levelBefore.modifiers ? result.levelBefore.modifiers.aura : 'none',
+          leveledUp: result.leveledUp,
+          domFly: domFly,
+          handoffMs: FEED_HANDOFF_MS,
+          durationMs: SPECIAL_EAT_DURATION_MS,
+        });
+      }
+    } catch (error) {
+      reactionStarted = false;
+    }
+    if (speech) {
+      try {
+        if (PetView && typeof PetView.say === 'function') {
+          PetView.say(speech, { priority: 'high', durationMs: SPECIAL_SAY_DURATION_MS });
+        }
+      } catch (error) {
+        /* 忽略 */
+      }
+    }
+
+    if (domFly && reactionStarted) {
+      const stageInfo = getPetStageInfo();
+      const landX = stageInfo && typeof stageInfo.landX === 'number' ? stageInfo.landX : null;
+      if (landX !== null) {
+        launchFlyingTreat(landX, stageInfo, {
+          treatId: pixelId,
+          sourceRect: sourceRect,
+          widthPx: 30,
+        });
+      }
+    }
+
+    if (reduced) {
+      settleSpecialFeed();
+    } else {
+      pendingSpecialFeedTimer = window.setTimeout(function () {
+        pendingSpecialFeedTimer = null;
+        if (pendingSpecialFeed && pendingSpecialFeed.startedAt === now) {
+          settleSpecialFeed();
+        }
+      }, SPECIAL_EAT_DURATION_MS + 420);
+    }
+
+    return result;
   }
 
   /* ======================================================================
@@ -1661,6 +2127,7 @@
     const prevSpecies = Core.isValidPetId(detail.prevSpecies) ? detail.prevSpecies : null;
 
     cancelPendingTimers();
+    pendingSpecialFeed = null;
     closeCeremony();
     cancelProgressAnimation();
     numberAnimSeq += 1;
@@ -1724,8 +2191,19 @@
     }
   }
 
-  function handleEatComplete() {
+  function handleEatComplete(event) {
     if (!initialized) return;
+    if (pendingSpecialFeed) {
+      const detail = event && event.detail && typeof event.detail === 'object' ? event.detail : {};
+      if (
+        !detail.treatId ||
+        detail.treatId === pendingSpecialFeed.pixelId ||
+        detail.treatId === pendingSpecialFeed.treatId
+      ) {
+        settleSpecialFeed();
+        return;
+      }
+    }
     if (pendingFeedHeartCount <= 0) return;
     const count = pendingFeedHeartCount;
     pendingFeedHeartCount = 0;
@@ -1792,6 +2270,7 @@
 
   const api = {
     onFocusCompleted: onFocusCompleted,
+    feedSpecialTreat: feedSpecialTreat,
     getView: getView,
     feed: feed,
   };

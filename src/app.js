@@ -591,6 +591,19 @@
         /* 好感发奖异常不阻塞计时主流程 */
       }
     }
+    if (typeof globalThis !== 'undefined' && globalThis.PomodoroShopView && typeof globalThis.PomodoroShopView.onFocusCompleted === 'function') {
+      try {
+        globalThis.PomodoroShopView.onFocusCompleted({
+          mode: state.completedMode || state.mode,
+          token: rewardToken,
+          atMs: Date.now(),
+          totalMs: state.totalMs,
+          soundEnabled: state.soundEnabled,
+        });
+      } catch (error) {
+        /* 商店发币异常不阻塞计时主流程 */
+      }
+    }
   }
 
   function handleTick() {

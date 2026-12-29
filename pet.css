@@ -537,3 +537,124 @@
     transform: none;
   }
 }
+
+/* ---------- 10. 宠物动作升级：飞行层 / 光环 / 连摸徽章 / 升级共振 ---------- */
+.pet-fx-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.pet-bubble.is-highlight {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.pet-desk-btn[data-aura="warm"] {
+  border-color: #EBC3A6;
+  box-shadow: 0 0 0 2px rgba(246, 196, 83, 0.14);
+}
+
+.pet-desk-btn[data-aura="glow"] {
+  border-color: #E8BA6B;
+  box-shadow: 0 0 0 3px rgba(246, 196, 83, 0.22), 0 4px 14px -4px rgba(217, 138, 59, 0.22);
+}
+
+.pet-desk-btn[data-aura="radiant"] {
+  border-color: #EAB949;
+  box-shadow: 0 0 0 3px rgba(246, 196, 83, 0.34), 0 0 18px -2px rgba(246, 196, 83, 0.35);
+}
+
+.pet-desk-btn.is-level-celebrating {
+  animation: petDeskLevelGlow 1250ms ease-out;
+}
+
+@keyframes petDeskLevelGlow {
+  0% {
+    box-shadow: 0 0 0 0 rgba(246, 196, 83, 0);
+    border-color: #F0C36A;
+  }
+  30% {
+    box-shadow: 0 0 0 6px rgba(246, 196, 83, 0.45), 0 0 24px rgba(217, 78, 59, 0.26);
+    border-color: #F4B93B;
+  }
+  70% {
+    box-shadow: 0 0 0 4px rgba(246, 196, 83, 0.28);
+    border-color: #EAB949;
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(246, 196, 83, 0);
+  }
+}
+
+.pet-combo-chip {
+  position: absolute;
+  left: 8px;
+  top: 6px;
+  z-index: 2;
+  max-width: calc(100% - 16px);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #FFFFFF;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.82);
+  transition: opacity 160ms ease, transform 160ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.pet-combo-chip.is-visible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+@media (min-width: 640px) and (max-height: 760px) {
+  .pet-combo-chip {
+    left: 6px;
+    top: 5px;
+    padding: 1px 7px;
+    font-size: 10px;
+  }
+}
+
+@media (max-width: 639px) {
+  .pet-combo-chip {
+    left: 6px;
+    top: 5px;
+    max-width: calc(100% - 12px);
+    padding: 1px 7px;
+    font-size: 10px;
+  }
+}
+
+@media (max-width: 639px) and (max-height: 700px) {
+  .pet-combo-chip {
+    left: 5px;
+    top: 4px;
+    font-size: 9.5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-fx-layer {
+    display: none !important;
+  }
+
+  .pet-desk-btn.is-level-celebrating {
+    animation: none !important;
+  }
+
+  .pet-combo-chip {
+    transition-duration: 0.01ms !important;
+    transform: none !important;
+  }
+}

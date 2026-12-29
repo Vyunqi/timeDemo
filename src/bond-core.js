@@ -203,6 +203,242 @@
   });
 
   /* ======================================================================
+     亲密度解锁清单与连喂节奏（追加能力，不改 LEVELS / getModifiers / getProgress）
+     ====================================================================== */
+
+  const FEED_COMBO_WINDOW_MS = 3500;
+  const FEED_COMBO_MAX = 4;
+
+  const ACCESSORY_NAMES = Object.freeze({
+    collar: '暖红小项圈',
+    charm: '金色小铃铛',
+    sparkle: '环绕点点微星',
+    crown: '专属金色小皇冠',
+  });
+
+  const SIGNATURE_ACTION_IDS = Object.freeze({
+    cat: 'roll',
+    dog: 'spin',
+    redPanda: 'standWave',
+    penguin: 'bellySlide',
+  });
+
+  const SIGNATURE_ACTION_NAMES = Object.freeze({
+    cat: '翻肚皮打滚',
+    dog: '兴奋转圈摇尾',
+    redPanda: '立起高举双爪',
+    penguin: '肚皮贴桌滑行',
+  });
+
+  const SIGNATURE_ACTION_SENTENCE = '3连摸触发物种招牌动作';
+
+  function freezePerks(entry) {
+    Object.freeze(entry.accessories);
+    Object.freeze(entry.accessoryNames);
+    Object.freeze(entry.actions);
+    Object.freeze(entry.companions);
+    Object.freeze(entry.tags);
+    return Object.freeze(entry);
+  }
+
+  const LEVEL_PERKS = Object.freeze([
+    freezePerks({
+      levelIndex: 0,
+      accessories: [],
+      accessoryNames: [],
+      actions: Object.freeze(['基础踱步与停坐眨眼', '好奇张望 / 专注慢眨眼']),
+      companions: Object.freeze(['基础摸头与投喂']),
+      tags: Object.freeze(['基础踱步与停坐眨眼', '好奇张望 / 专注慢眨眼', '基础摸头与投喂']),
+    }),
+    freezePerks({
+      levelIndex: 1,
+      accessories: Object.freeze(['collar']),
+      accessoryNames: Object.freeze(['暖红小项圈']),
+      actions: Object.freeze([
+        '伸懒腰 & 打哈欠微动作',
+        '投喂雀跃跳 & 召唤举爪',
+        '连摸 2 连撒娇',
+      ]),
+      companions: Object.freeze(['暖晕光环']),
+      tags: Object.freeze([
+        '🎁 暖红小项圈',
+        '🐾 伸懒腰 & 打哈欠微动作',
+        '🐾 投喂雀跃跳 & 召唤举爪',
+        '💫 暖晕光环',
+      ]),
+    }),
+    freezePerks({
+      levelIndex: 2,
+      accessories: Object.freeze(['collar', 'charm']),
+      accessoryNames: Object.freeze(['暖红小项圈', '金色小铃铛']),
+      actions: Object.freeze([SIGNATURE_ACTION_SENTENCE, '投喂音叠五度尾音']),
+      companions: Object.freeze(['柔光脉动环', '亲密甜美台词']),
+      tags: Object.freeze([
+        '🎁 金色小铃铛',
+        '🐾 ' + SIGNATURE_ACTION_SENTENCE,
+        '💫 柔光脉动环',
+        '💬 亲密甜美台词',
+      ]),
+    }),
+    freezePerks({
+      levelIndex: 3,
+      accessories: Object.freeze(['collar', 'charm', 'sparkle']),
+      accessoryNames: Object.freeze(['暖红小项圈', '金色小铃铛', '环绕点点微星']),
+      actions: Object.freeze(['主动比心撒娇', '专注偶发比心加油', '庆祝双连跳']),
+      companions: Object.freeze(['头顶粉金星芒', '挚友贴贴台词']),
+      tags: Object.freeze([
+        '🎁 环绕点点微星',
+        '🐾 主动比心撒娇',
+        '🐾 专注偶发比心加油 & 双连跳',
+        '💬 挚友贴贴台词',
+      ]),
+    }),
+    freezePerks({
+      levelIndex: 4,
+      accessories: Object.freeze(['collar', 'charm', 'sparkle', 'crown']),
+      accessoryNames: Object.freeze(['暖红小项圈', '金色小铃铛', '环绕点点微星', '专属金色小皇冠']),
+      actions: Object.freeze(['星光大巡游 & 终极欢呼']),
+      companions: Object.freeze(['满级鎏金光环 & 满屏星心礼花']),
+      tags: Object.freeze([
+        '🎁 专属金色小皇冠',
+        '🐾 星光大巡游 & 终极欢呼',
+        '💫 满级鎏金光环 & 满屏星心礼花',
+      ]),
+    }),
+  ]);
+
+  function resolvePerkSpecies(speciesId) {
+    return isValidPetId(speciesId) && SIGNATURE_ACTION_NAMES[speciesId]
+      ? speciesId
+      : DEFAULT_PET_ID;
+  }
+
+  function getLevelPerks(levelIndex, speciesId) {
+    const index = normalizeLevelIndex(levelIndex);
+    const speciesKey = resolvePerkSpecies(speciesId);
+    const base = LEVEL_PERKS[index];
+    const signatureName = SIGNATURE_ACTION_NAMES[speciesKey];
+    const actions = base.actions.map(function (item) {
+      return item === SIGNATURE_ACTION_SENTENCE
+        ? '3连摸触发「' + signatureName + '」'
+        : item;
+    });
+    const tags = base.tags.map(function (item) {
+      return item === '🐾 ' + SIGNATURE_ACTION_SENTENCE
+        ? '🐾 3连摸触发「' + signatureName + '」'
+        : item;
+    });
+    const prevSet =
+      index > 0
+        ? LEVEL_PERKS[index - 1].accessories
+        : [];
+    const newAccessories = base.accessories.filter(function (id) {
+      return prevSet.indexOf(id) === -1;
+    });
+    const newAccessoryNames = newAccessories.map(function (id) {
+      return ACCESSORY_NAMES[id] || id;
+    });
+    return {
+      levelIndex: index,
+      levelName: LEVELS[index].name,
+      badgeText: getLevelBadgeText(index),
+      accessories: base.accessories.slice(),
+      accessoryNames: base.accessoryNames.slice(),
+      newAccessories: newAccessories,
+      newAccessoryNames: newAccessoryNames,
+      actions: actions,
+      companions: base.companions.slice(),
+      tags: tags,
+      signatureId: SIGNATURE_ACTION_IDS[speciesKey],
+      signatureName: signatureName,
+      line: getLevelUpLine(index),
+    };
+  }
+
+  function getLevelUnlockSummary(prevIndex, newIndex, speciesId) {
+    const prev = normalizeLevelIndex(prevIndex);
+    const next = normalizeLevelIndex(newIndex);
+    const newPerks = getLevelPerks(next, speciesId);
+    const prevPerks = getLevelPerks(prev, speciesId);
+    const unlocked = next > prev;
+    let newAccessories = [];
+    let newAccessoryNames = [];
+    let actions = [];
+    let companions = [];
+    let tags = [];
+    if (unlocked) {
+      newAccessories = newPerks.accessories.filter(function (id) {
+        return prevPerks.accessories.indexOf(id) === -1;
+      });
+      newAccessoryNames = newAccessories.map(function (id) {
+        return ACCESSORY_NAMES[id] || id;
+      });
+      actions = newPerks.actions.slice();
+      companions = newPerks.companions.slice();
+      tags = newPerks.tags.slice();
+    }
+    const prevName = getLevelByIndex(prev).name;
+    const title =
+      '✨ 亲密度提升！Lv.' +
+      (prev + 1) +
+      ' → Lv.' +
+      (next + 1) +
+      '【' +
+      newPerks.levelName +
+      '】';
+    return {
+      unlocked: unlocked,
+      prevIndex: prev,
+      newIndex: next,
+      levelIndex: next,
+      prevLevelName: prevName,
+      newLevelName: newPerks.levelName,
+      levelName: newPerks.levelName,
+      prevBadgeText: getLevelBadgeText(prev),
+      newBadgeText: newPerks.badgeText,
+      badgeText: newPerks.badgeText,
+      title: title,
+      newAccessories: newAccessories,
+      newAccessoryNames: newAccessoryNames,
+      actions: actions,
+      companions: companions,
+      tags: tags,
+      accessories: newPerks.accessories.slice(),
+      accessoryNames: newPerks.accessoryNames.slice(),
+      signatureId: newPerks.signatureId,
+      signatureName: newPerks.signatureName,
+      line: newPerks.line,
+    };
+  }
+
+  function advanceFeedCombo(prev, nowMs) {
+    const now = typeof nowMs === 'number' && isFinite(nowMs) ? Math.floor(nowMs) : 0;
+    if (now <= 0) {
+      return { count: 0, lastAt: 0 };
+    }
+    const source = prev && typeof prev === 'object' ? prev : {};
+    const prevLastAt =
+      typeof source.lastAt === 'number' && isFinite(source.lastAt) && source.lastAt > 0
+        ? Math.floor(source.lastAt)
+        : 0;
+    let prevCount = 1;
+    if (typeof source.count === 'number' && isFinite(source.count)) {
+      prevCount = Math.floor(source.count);
+    }
+    let count;
+    if (prevLastAt > 0 && now >= prevLastAt && now - prevLastAt <= FEED_COMBO_WINDOW_MS) {
+      if (prevCount < 1) {
+        count = 1;
+      } else {
+        count = Math.min(FEED_COMBO_MAX, prevCount + 1);
+      }
+    } else {
+      count = 1;
+    }
+    return { count: count, lastAt: now };
+  }
+
+  /* ======================================================================
      基础工具（纯函数，不访问 DOM / 不隐式读取 Date.now()）
      ====================================================================== */
 
@@ -750,6 +986,8 @@
     FEED_AFFECTION_GAIN: FEED_AFFECTION_GAIN,
     FEED_COOLDOWN_MS: FEED_COOLDOWN_MS,
     MAX_AFFECTION: MAX_AFFECTION,
+    FEED_COMBO_WINDOW_MS: FEED_COMBO_WINDOW_MS,
+    FEED_COMBO_MAX: FEED_COMBO_MAX,
     PET_ID_PATTERN: PET_ID_PATTERN,
     MAX_PET_BUCKETS: MAX_PET_BUCKETS,
     PET_IDS: PET_IDS,
@@ -761,6 +999,10 @@
     FOCUS_REWARD_FULL_LINES: FOCUS_REWARD_FULL_LINES,
     FEED_LINES: FEED_LINES,
     HIGH_BOND_PET_LINES: HIGH_BOND_PET_LINES,
+    ACCESSORY_NAMES: ACCESSORY_NAMES,
+    SIGNATURE_ACTION_IDS: SIGNATURE_ACTION_IDS,
+    SIGNATURE_ACTION_NAMES: SIGNATURE_ACTION_NAMES,
+    LEVEL_PERKS: LEVEL_PERKS,
     isValidPetId: isValidPetId,
     normalizePetId: normalizePetId,
     getTreatName: getTreatName,
@@ -787,5 +1029,8 @@
     getFocusRewardLine: getFocusRewardLine,
     getFeedLine: getFeedLine,
     getHighBondPetLine: getHighBondPetLine,
+    getLevelPerks: getLevelPerks,
+    getLevelUnlockSummary: getLevelUnlockSummary,
+    advanceFeedCombo: advanceFeedCombo,
   };
 });

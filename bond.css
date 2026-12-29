@@ -419,3 +419,482 @@
     transform: none !important;
   }
 }
+
+/* ---------- 14. 亲密度反馈升级：分级徽章 / 进度条流光 / 连喂 / 升级解锁条 ---------- */
+.bond-level-badge {
+  transition: background-color 260ms ease, color 260ms ease, box-shadow 260ms ease;
+}
+
+.bond-level-badge[data-level="1"] {
+  background: #FDECE3;
+  color: #C84D32;
+}
+
+.bond-level-badge[data-level="2"] {
+  background: #FFF2D8;
+  color: #B56A14;
+  box-shadow: inset 0 0 0 1px rgba(235, 179, 64, 0.45);
+}
+
+.bond-level-badge[data-level="3"] {
+  background: #FDE8EE;
+  color: #C23A66;
+  box-shadow: inset 0 0 0 1px rgba(214, 96, 134, 0.35);
+}
+
+.bond-level-badge[data-level="4"] {
+  background: linear-gradient(135deg, #FFF4CC 0%, #FFE08A 100%);
+  color: #7D4F09;
+  box-shadow: inset 0 0 0 1px rgba(217, 152, 24, 0.55), 0 2px 8px -2px rgba(246, 196, 83, 0.5);
+}
+
+.bond-progress {
+  transition: background-color 300ms ease, box-shadow 260ms ease;
+}
+
+.bond-progress.is-gaining {
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 0 12px var(--accent-shadow);
+}
+
+.bond-progress.is-level-burst {
+  box-shadow: 0 0 0 4px rgba(246, 196, 83, 0.45), 0 0 16px rgba(246, 196, 83, 0.65);
+}
+
+.bond-progress-fill {
+  overflow: hidden;
+  transition: width 320ms cubic-bezier(0.16, 1, 0.3, 1), background-color 260ms ease;
+}
+
+.bond-progress.is-max .bond-progress-fill,
+.bond-progress.is-level-burst .bond-progress-fill {
+  background: linear-gradient(90deg, var(--accent) 0%, #F4B942 60%, #FFE48A 100%);
+}
+
+.bond-progress.is-gaining .bond-progress-fill::after,
+.bond-progress.is-level-burst .bond-progress-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 15%, rgba(255, 255, 255, 0.72) 48%, transparent 82%);
+  animation: bondBarShimmer 680ms ease-out;
+}
+
+@keyframes bondBarShimmer {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(130%);
+  }
+}
+
+.bond-affection-text {
+  transform-origin: right center;
+  transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1), color 180ms ease;
+}
+
+.bond-affection-text.is-ticking {
+  color: var(--accent);
+  transform: scale(1.18);
+}
+
+.bond-treat-count.is-pop {
+  animation: bondTreatPop 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes bondTreatPop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.24);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.bond-feed-btn.is-cooling::before {
+  content: '';
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  bottom: 3px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--accent);
+  transform-origin: left center;
+  animation: bondCooldownFill 1000ms linear forwards;
+}
+
+@keyframes bondCooldownFill {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.bond-feed-btn.is-shake {
+  animation: bondBtnShake 240ms ease-in-out;
+}
+
+@keyframes bondBtnShake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-3px);
+  }
+  75% {
+    transform: translateX(3px);
+  }
+}
+
+.bond-float-tip.is-combo {
+  background: linear-gradient(135deg, var(--accent) 0%, #E8893A 100%);
+}
+
+.bond-float-tip.is-visible {
+  animation: bondFloatTip 1600ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes bondFloatTip {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.82);
+  }
+  16% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.06);
+  }
+  28% {
+    transform: translateY(-3px) scale(1);
+  }
+  74% {
+    opacity: 1;
+    transform: translateY(-7px);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+}
+
+/* 迷你亲密度升级解锁条（舞台与 HUD 之间滑出，不挡计时器） */
+.levelup-ceremony {
+  position: relative;
+  z-index: 20;
+  overflow: hidden;
+  max-height: 0;
+  opacity: 0;
+  margin-top: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+  transition: max-height 320ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 240ms ease,
+    margin-top 240ms ease,
+    transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.levelup-ceremony.is-open {
+  max-height: 150px;
+  opacity: 1;
+  margin-top: 6px;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.ceremony-card {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 28px 8px 9px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #FFFDF7 0%, #FFF5E2 100%);
+  border: 2px solid #5A392B;
+  box-shadow: 0 3px 0 rgba(90, 57, 43, 0.14), inset 0 1px 0 #FFFFFF;
+}
+
+.ceremony-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #FFF9EE;
+  border: 1.5px solid #EBC98B;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.ceremony-avatar .pet-mini-svg {
+  width: 28px;
+  height: 28px;
+  display: block;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+
+.ceremony-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ceremony-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #5A392B;
+  line-height: 1.3;
+}
+
+.ceremony-unlocks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.unlock-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 7px;
+  background: #FFFFFF;
+  border: 1px solid #E7D2B8;
+  color: #5A392B;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.unlock-tag.is-accent {
+  background: var(--accent-soft);
+  border-color: rgba(217, 78, 59, 0.28);
+  color: var(--accent);
+}
+
+.ceremony-close {
+  position: absolute;
+  top: 6px;
+  right: 7px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: none;
+  background: rgba(90, 57, 43, 0.08);
+  color: #5A392B;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ceremony-close::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+.ceremony-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .ceremony-close:hover {
+    background: rgba(90, 57, 43, 0.16);
+  }
+}
+
+@media (min-width: 640px) and (max-height: 760px) {
+  .levelup-ceremony.is-open {
+    margin-top: 4px;
+    max-height: 130px;
+  }
+
+  .ceremony-card {
+    padding: 6px 26px 6px 8px;
+    gap: 7px;
+  }
+
+  .ceremony-avatar {
+    width: 30px;
+    height: 30px;
+  }
+
+  .ceremony-avatar .pet-mini-svg {
+    width: 25px;
+    height: 25px;
+  }
+
+  .ceremony-title {
+    font-size: 11.5px;
+  }
+
+  .unlock-tag {
+    font-size: 10px;
+    padding: 1px 5px;
+  }
+}
+
+@media (max-width: 639px) {
+  .levelup-ceremony.is-open {
+    margin-top: 5px;
+    max-height: 140px;
+  }
+
+  .ceremony-card {
+    padding: 7px 26px 7px 8px;
+    gap: 7px;
+  }
+
+  .ceremony-avatar {
+    width: 32px;
+    height: 32px;
+  }
+
+  .ceremony-avatar .pet-mini-svg {
+    width: 26px;
+    height: 26px;
+  }
+
+  .ceremony-title {
+    font-size: 11.5px;
+  }
+
+  .ceremony-unlocks {
+    gap: 3px;
+  }
+
+  .unlock-tag {
+    font-size: 10px;
+    padding: 1px 5px;
+  }
+}
+
+@media (max-width: 639px) and (max-height: 700px) {
+  .levelup-ceremony.is-open {
+    margin-top: 3px;
+    max-height: 120px;
+  }
+
+  .ceremony-card {
+    padding: 5px 24px 5px 7px;
+    gap: 6px;
+  }
+
+  .ceremony-avatar {
+    width: 28px;
+    height: 28px;
+  }
+
+  .ceremony-avatar .pet-mini-svg {
+    width: 23px;
+    height: 23px;
+  }
+
+  .ceremony-title {
+    font-size: 11px;
+  }
+
+  .ceremony-unlocks {
+    gap: 3px;
+  }
+
+  .unlock-tag {
+    font-size: 9.5px;
+    padding: 0 4px;
+  }
+}
+
+@media (max-width: 359px) {
+  .ceremony-avatar {
+    display: none;
+  }
+
+  .ceremony-card {
+    padding: 4px 22px 4px 6px;
+    gap: 4px;
+  }
+
+  .ceremony-title {
+    font-size: 10.5px;
+  }
+
+  .unlock-tag {
+    font-size: 9px;
+    padding: 0 3px;
+  }
+
+  .ceremony-close {
+    top: 4px;
+    right: 5px;
+    width: 20px;
+    height: 20px;
+    font-size: 12px;
+  }
+
+  .ceremony-close::after {
+    inset: -4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bond-level-badge,
+  .bond-progress,
+  .bond-progress-fill,
+  .bond-affection-text,
+  .bond-treat-count,
+  .bond-feed-btn,
+  .bond-float-tip,
+  .levelup-ceremony,
+  .ceremony-close {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .bond-level-badge.is-level-up,
+  .bond-treat-count.is-pop,
+  .bond-feed-btn.is-shake {
+    animation: none !important;
+  }
+
+  .bond-progress.is-gaining .bond-progress-fill::after,
+  .bond-progress.is-level-burst .bond-progress-fill::after,
+  .bond-feed-btn.is-cooling::before {
+    animation: none !important;
+  }
+
+  .bond-affection-text.is-ticking {
+    transform: none !important;
+  }
+
+  .levelup-ceremony,
+  .levelup-ceremony.is-open {
+    transform: none !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .bond-float-tip {
+    transform: none !important;
+  }
+
+  .bond-float-tip.is-visible {
+    animation: none !important;
+    opacity: 1;
+    transform: none !important;
+  }
+}

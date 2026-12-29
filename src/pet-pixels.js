@@ -38,6 +38,21 @@
 
   const WALK_CYCLE = Object.freeze(['walk1', 'stand', 'walk2', 'stand']);
 
+  /* 11 个扩展姿势（与既有 15 个核心姿势隔离，旧 FRAMES 60 帧逐像素不变） */
+  const EXTRA_POSES = Object.freeze([
+    'stretch1',
+    'stretch2',
+    'yawn',
+    'peekL',
+    'peekR',
+    'focusBlink',
+    'heartPose',
+    'sig1',
+    'sig2',
+    'parade1',
+    'parade2',
+  ]);
+
   const TREAT_BY_SPECIES = Object.freeze({
     cat: 'driedFish',
     dog: 'boneBiscuit',
@@ -180,6 +195,38 @@
     '.kkkkk.',
   ]);
 
+  /* 4 物种专属招牌彩蛋动作元数据（Lv.2 亲密起解锁，连续轻抚 3 次触发） */
+  const SPECIES_SIGNATURE_META = Object.freeze({
+    cat: Object.freeze({
+      id: 'roll',
+      name: '翻肚皮打滚',
+      shortName: '翻肚皮踩奶',
+      minLevelIndex: 2,
+      poses: Object.freeze(['sig1', 'sig2']),
+    }),
+    dog: Object.freeze({
+      id: 'spin',
+      name: '兴奋转圈摇尾',
+      shortName: '原地转圈',
+      minLevelIndex: 2,
+      poses: Object.freeze(['sig1', 'sig2']),
+    }),
+    redPanda: Object.freeze({
+      id: 'standWave',
+      name: '立起高举双爪',
+      shortName: '高举双爪',
+      minLevelIndex: 2,
+      poses: Object.freeze(['sig1', 'sig2']),
+    }),
+    penguin: Object.freeze({
+      id: 'bellySlide',
+      name: '肚皮贴桌滑行',
+      shortName: '肚皮滑行',
+      minLevelIndex: 2,
+      poses: Object.freeze(['sig1', 'sig2']),
+    }),
+  });
+
   /* 3-Mode Desk Strip Color Themes (synced with body[data-mode]) */
   const DESK_THEMES = Object.freeze({
     focus: Object.freeze({
@@ -235,25 +282,70 @@
   function getPoseMetrics(species, pose) {
     const isPenguin = species === 'penguin';
     let headY = isPenguin ? 6 : 5;
+    let crownX = 9;
+    let hideNeck = false;
     if (pose === 'walk2' || pose === 'sit' || pose === 'sitBlink') headY += 1;
     if (pose === 'petSquish') headY += 2;
-    if (pose === 'focus1' || pose === 'focus2') headY += isPenguin ? 1 : 2;
-    if (pose === 'sleep1') headY = isPenguin ? 10 : 9;
-    if (pose === 'sleep2') headY = isPenguin ? 11 : 10;
-    if (pose === 'celebrate1') headY -= 2;
-    if (pose === 'celebrate2') headY -= 1;
+    if (pose === 'focus1' || pose === 'focus2' || pose === 'focusBlink') {
+      headY += isPenguin ? 1 : 2;
+    }
+    if (pose === 'yawn') headY += 1;
+    if (pose === 'sleep1') {
+      headY = isPenguin ? 10 : 9;
+      hideNeck = true;
+    }
+    if (pose === 'sleep2') {
+      headY = isPenguin ? 11 : 10;
+      hideNeck = true;
+    }
+    if (pose === 'celebrate1' || pose === 'parade1') headY -= 2;
+    if (pose === 'celebrate2' || pose === 'parade2') headY -= 1;
+    if (pose === 'stretch1') {
+      headY = isPenguin ? 6 : 9;
+      if (!isPenguin) {
+        crownX = 12;
+        hideNeck = true;
+      }
+    }
+    if (pose === 'stretch2') {
+      headY = isPenguin ? 5 : 10;
+      if (!isPenguin) {
+        crownX = 12;
+        hideNeck = true;
+      }
+    }
+    if (pose === 'sig1' || pose === 'sig2') {
+      if (species === 'cat') {
+        headY = 10;
+        crownX = 4;
+        hideNeck = true;
+      } else if (species === 'penguin') {
+        headY = 10;
+        crownX = 13;
+        hideNeck = true;
+      } else if (species === 'redPanda') {
+        headY = 4;
+        crownX = 8;
+      } else if (species === 'dog') {
+        headY = pose === 'sig1' ? 5 : 4;
+        crownX = 9;
+      }
+    }
 
-    const neckY = isPenguin ? headY + 9 : pose === 'petSquish' ? headY + 9 : headY + 10;
+    const neckY = Math.min(
+      22,
+      isPenguin ? headY + 9 : pose === 'petSquish' ? headY + 9 : headY + 10
+    );
     const crownY = Math.max(0, headY - 3);
     return Object.freeze({
       headY: headY,
       neckY: neckY,
-      charmY: neckY + 1,
-      crownX: 9,
+      charmY: Math.min(23, neckY + 1),
+      crownX: crownX,
       crownY: crownY,
       mouthX: 12,
-      mouthY: headY + 7,
-      isSleep: pose === 'sleep1' || pose === 'sleep2',
+      mouthY: Math.min(23, headY + 7),
+      isSleep: hideNeck,
     });
   }
 
@@ -556,6 +648,588 @@
   Object.freeze(ANCHORS);
   Object.freeze(MINI_HEADS);
 
+  /* ======================================================================
+     EXTRA 11 POSES × 4 SPECIES = 44 FRAMES (isolated from legacy 60 frames)
+     ====================================================================== */
+  function makeExtraGridHelpers() {
+    const g = [];
+    for (let r = 0; r < SPRITE_SIZE; r++) {
+      g[r] = new Array(SPRITE_SIZE).fill('.');
+    }
+    function px(x, y, c) {
+      const ix = Math.round(x);
+      const iy = Math.round(y);
+      if (ix >= 0 && ix < SPRITE_SIZE && iy >= 0 && iy < SPRITE_SIZE) {
+        g[iy][ix] = c;
+      }
+    }
+    function rect(x, y, w, h, c) {
+      for (let j = 0; j < h; j++) {
+        for (let i = 0; i < w; i++) px(x + i, y + j, c);
+      }
+    }
+    return { g: g, px: px, rect: rect };
+  }
+
+  function applyExtraOutline(g) {
+    const out = g.map(function (row) { return row.slice(); });
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (let y = 0; y < SPRITE_SIZE; y++) {
+      for (let x = 0; x < SPRITE_SIZE; x++) {
+        if (g[y][x] === '.') {
+          for (let d = 0; d < 4; d++) {
+            const nx = x + dirs[d][0];
+            const ny = y + dirs[d][1];
+            if (nx >= 0 && nx < SPRITE_SIZE && ny >= 0 && ny < SPRITE_SIZE && g[ny][nx] !== '.') {
+              out[y][x] = 'k';
+              break;
+            }
+          }
+        }
+      }
+    }
+    return Object.freeze(out.map(function (row) { return row.join(''); }));
+  }
+
+  /* 专门绘制伸懒腰 & 4 物种招牌动作（sig1 / sig2） */
+  function buildSpecialExtraFrame(species, pose) {
+    const helpers = makeExtraGridHelpers();
+    const g = helpers.g;
+    const px = helpers.px;
+    const rect = helpers.rect;
+    const isSecond = pose === 'stretch2' || pose === 'sig2';
+
+    // 1) 伸懒腰（stretch1 / stretch2）
+    if (pose === 'stretch1' || pose === 'stretch2') {
+      if (species === 'penguin') {
+        const topY = isSecond ? 5 : 6;
+        const bLeft = 7;
+        const bW = 10;
+        const bH = isSecond ? 15 : 14;
+        rect(bLeft + 1, topY, bW - 2, bH, 'f');
+        rect(bLeft, topY + 2, bW, bH - 3, 'f');
+        rect(bLeft + 2, topY + 1, bW - 4, 1, 'l');
+        rect(bLeft + 2, topY + 3, bW - 4, bH - 4, 'b');
+        rect(bLeft - 3, topY + (isSecond ? 2 : 4), 3, 3, 'f');
+        px(bLeft - 4, topY + (isSecond ? 1 : 3), 'f');
+        rect(bLeft + bW, topY + (isSecond ? 2 : 4), 3, 3, 'f');
+        px(bLeft + bW + 3, topY + (isSecond ? 1 : 3), 'f');
+        px(bLeft + 2, topY + 4, 'e');
+        px(bLeft + 3, topY + 3, 'e');
+        px(bLeft + bW - 4, topY + 3, 'e');
+        px(bLeft + bW - 3, topY + 4, 'e');
+        px(bLeft + 1, topY + 6, 'p');
+        px(bLeft + bW - 2, topY + 6, 'p');
+        rect(11, topY + 5, 2, 1, 'm');
+        rect(bLeft + 1, 20, 3, 1, 'm');
+        rect(bLeft + bW - 4, 20, 3, 1, 'm');
+        return applyExtraOutline(g);
+      }
+      const pawCol = species === 'redPanda' ? 's' : species === 'dog' ? 'b' : 'f';
+      const arch = isSecond ? 1 : 0;
+      rect(4, 13 - arch, 9, 6 + arch, 'f');
+      rect(6, 15, 6, 4, 'b');
+      if (species === 'redPanda') {
+        rect(1, 10 - arch, 4, 5, 'f');
+        rect(2, 11 - arch, 1, 4, 'l');
+      } else if (species === 'dog') {
+        rect(2, 11 - arch, 3, 3, 'f');
+        px(3, 12 - arch, 'b');
+      } else {
+        px(3, 13 - arch, 'f');
+        px(2, 12 - arch, 'f');
+        px(2, 11 - arch, 'b');
+        px(3, 10 - arch, 'b');
+      }
+      rect(5, 19, 2, 2, pawCol);
+      rect(14, 19, 6, 2, pawCol);
+      const hY = 9 + arch;
+      rect(10, hY, 11, 9, 'f');
+      rect(9, hY + 2, 13, 6, 'f');
+      rect(12, hY + 1, 7, 1, 'l');
+      if (species === 'cat') {
+        rect(11, hY - 2, 2, 2, 'f');
+        px(11, hY - 1, 'p');
+        rect(18, hY - 2, 2, 2, 'f');
+        px(19, hY - 1, 'p');
+        px(15, hY, 's');
+        px(16, hY + 1, 's');
+      } else if (species === 'dog') {
+        rect(10, hY - 2, 3, 2, 'f');
+        rect(18, hY - 2, 3, 2, 'f');
+        rect(11, hY + 5, 10, 4, 'b');
+      } else {
+        rect(9, hY - 2, 3, 3, 'b');
+        px(10, hY - 1, 'f');
+        rect(19, hY - 2, 3, 3, 'b');
+        px(20, hY - 1, 'f');
+        rect(11, hY + 5, 10, 4, 'b');
+      }
+      rect(12, hY + 4, 2, 1, 'e');
+      rect(17, hY + 4, 2, 1, 'e');
+      px(11, hY + 6, 'p');
+      px(19, hY + 6, 'p');
+      px(15, hY + 6, 'm');
+      return applyExtraOutline(g);
+    }
+
+    // 2) 奶油小猫招牌：翻肚皮打滚 / 踩奶（sig1 / sig2）
+    if (species === 'cat') {
+      const tilt = isSecond ? 1 : 0;
+      rect(5, 14, 14, 7, 'f');
+      rect(7, 13, 10, 2, 'b');
+      rect(7, 15, 10, 4, 'b');
+      rect(8, 10 + tilt, 2, 3, 'f');
+      px(8, 10 + tilt, 'p');
+      rect(11, 11 - tilt, 2, 3, 'f');
+      px(12, 11 - tilt, 'p');
+      rect(15, 10 + tilt, 2, 3, 'f');
+      px(16, 10 + tilt, 'p');
+      rect(3, 10 + tilt, 9, 9, 'f');
+      rect(2, 12 + tilt, 11, 6, 'f');
+      rect(3, 8 + tilt, 2, 2, 'f');
+      px(3, 9 + tilt, 'p');
+      rect(9, 8 + tilt, 2, 2, 'f');
+      px(10, 9 + tilt, 'p');
+      px(6, 10 + tilt, 's');
+      px(7, 11 + tilt, 's');
+      px(4, 14 + tilt, 'e');
+      px(5, 13 + tilt, 'e');
+      px(6, 14 + tilt, 'e');
+      px(8, 14 + tilt, 'e');
+      px(9, 13 + tilt, 'e');
+      px(10, 14 + tilt, 'e');
+      px(4, 15 + tilt, 'p');
+      px(10, 15 + tilt, 'p');
+      px(7, 15 + tilt, 'm');
+      px(19, 15 - tilt, 'f');
+      px(20, 14 - tilt, 'f');
+      px(20, 13 - tilt, 'b');
+      return applyExtraOutline(g);
+    }
+
+    // 3) 焦糖柴犬招牌：兴奋原地转圈摇尾（sig1 / sig2）
+    if (species === 'dog') {
+      const lift = isSecond ? 1 : 0;
+      rect(isSecond ? 1 : 2, 11 - lift, 5, 4, 'f');
+      rect(isSecond ? 2 : 3, 12 - lift, 2, 2, 'b');
+      px(2, 11 - lift, 'l');
+      rect(6, 14 - lift, 12, 6, 'f');
+      rect(8, 16 - lift, 8, 4, 'b');
+      rect(5, 19 - (isSecond ? 1 : 0), 3, 2, 'b');
+      rect(16, 18 + (isSecond ? 1 : 0), 3, 2, 'b');
+      const hY = 5 - lift;
+      rect(7, hY, 12, 9, 'f');
+      rect(6, hY + 2, 14, 6, 'f');
+      rect(6, hY - 2, 3, 2, 'f');
+      px(7, hY - 3, 'f');
+      rect(16, hY - 2, 3, 2, 'f');
+      px(17, hY - 3, 'f');
+      rect(8, hY + 5, 10, 4, 'b');
+      px(9, hY + 2, 'b');
+      px(16, hY + 2, 'b');
+      px(9, hY + 4, 'e');
+      px(10, hY + 3, 'e');
+      px(11, hY + 4, 'e');
+      px(14, hY + 4, 'e');
+      px(15, hY + 3, 'e');
+      px(16, hY + 4, 'e');
+      px(8, hY + 6, 'p');
+      px(17, hY + 6, 'p');
+      rect(12, hY + 5, 2, 1, 'm');
+      rect(12, hY + 7, 2, 2, 'p');
+      return applyExtraOutline(g);
+    }
+
+    // 4) 暖栗小熊猫招牌：立起高举双爪卖萌威吓（sig1 / sig2）
+    if (species === 'redPanda') {
+      const wave = isSecond ? -1 : 0;
+      rect(1, 15, 7, 5, 'f');
+      rect(2, 15, 1, 5, 'l');
+      rect(4, 15, 1, 5, 'l');
+      rect(8, 12, 8, 8, 'f');
+      rect(10, 13, 4, 6, 'b');
+      rect(8, 19, 3, 2, 's');
+      rect(13, 19, 3, 2, 's');
+      rect(3, 6 + wave, 4, 3, 's');
+      rect(5, 9 + wave, 3, 3, 's');
+      rect(17, 6 - wave, 4, 3, 's');
+      rect(16, 9 - wave, 3, 3, 's');
+      const hY = 4;
+      rect(6, hY, 12, 9, 'f');
+      rect(5, hY + 2, 14, 6, 'f');
+      rect(4, hY - 2, 4, 4, 'b');
+      rect(5, hY - 1, 2, 2, 'f');
+      rect(16, hY - 2, 4, 4, 'b');
+      rect(17, hY - 1, 2, 2, 'f');
+      rect(6, hY + 5, 12, 4, 'b');
+      px(8, hY + 2, 'b');
+      px(15, hY + 2, 'b');
+      rect(8, hY + 3, 2, 2, 'e');
+      px(8, hY + 3, 'h');
+      rect(14, hY + 3, 2, 2, 'e');
+      px(14, hY + 3, 'h');
+      px(6, hY + 6, 'p');
+      px(17, hY + 6, 'p');
+      px(11, hY + 6, 'm');
+      px(12, hY + 6, 'm');
+      rect(11, hY + 7, 2, 1, 'p');
+      return applyExtraOutline(g);
+    }
+
+    // 5) 雾蓝小企鹅招牌：肚皮贴桌滑行（sig1 / sig2）
+    const flap = isSecond ? -1 : 1;
+    rect(4, 14, 15, 6, 'f');
+    rect(6, 13, 11, 2, 'f');
+    rect(8, 14, 7, 1, 'l');
+    rect(5, 18, 14, 3, 'b');
+    rect(13, 10, 7, 7, 'f');
+    rect(15, 12, 5, 5, 'b');
+    px(16, 13, 'e');
+    px(17, 12, 'e');
+    px(18, 13, 'e');
+    px(16, 15, 'p');
+    rect(20, 13, 2, 2, 'm');
+    px(21, 14, 'o');
+    rect(7, 12 + flap, 5, 2, 's');
+    px(6, 11 + flap, 'f');
+    rect(2, 17 - flap, 3, 2, 'm');
+    rect(2, 19, 2, 1, 'o');
+    return applyExtraOutline(g);
+  }
+
+  function buildExtraCoreFrame(species, pose) {
+    const helpers = makeExtraGridHelpers();
+    const g = helpers.g;
+    const px = helpers.px;
+    const rect = helpers.rect;
+    const m = getPoseMetrics(species, pose);
+    const headY = m.headY;
+    const isFocus = pose === 'focus1' || pose === 'focus2' || pose === 'focusBlink';
+    const isSquish = pose === 'petSquish';
+    const isHappy =
+      pose === 'petHappy' ||
+      pose === 'celebrate1' ||
+      pose === 'celebrate2' ||
+      pose === 'heartPose' ||
+      pose === 'parade1' ||
+      pose === 'parade2';
+    const isJump = pose === 'celebrate1' || pose === 'parade1';
+    const isEatOpen = pose === 'eat1';
+    const isEatChew = pose === 'eat2';
+    const isBlink = pose === 'sitBlink' || pose === 'focusBlink' || pose === 'yawn';
+    const isSit = pose === 'sit' || pose === 'sitBlink' || pose === 'yawn';
+    const isPeekL = pose === 'peekL';
+    const isPeekR = pose === 'peekR';
+    const isHeart = pose === 'heartPose';
+    const isYawn = pose === 'yawn';
+    const isParade = pose === 'parade1' || pose === 'parade2';
+
+    if (species === 'penguin') {
+      const topY = headY;
+      const bodyH = 14;
+      const bLeft = 6;
+      const bW = 12;
+
+      rect(bLeft - 2, topY + bodyH - 4, 2, 2, 's');
+      rect(bLeft + 2, topY, bW - 4, 1, 'f');
+      rect(bLeft + 1, topY + 1, bW - 2, 2, 'f');
+      rect(bLeft, topY + 3, bW, bodyH - 4, 'f');
+      rect(bLeft + 1, topY + bodyH - 1, bW - 2, 1, 'f');
+      rect(bLeft + 3, topY + 1, bW - 6, 1, 'l');
+
+      const faceTop = topY + 3;
+      rect(bLeft + 2, faceTop, 3, 2, 'b');
+      rect(bLeft + bW - 5, faceTop, 3, 2, 'b');
+      rect(bLeft + 1, faceTop + 1, bW - 2, bodyH - 5, 'b');
+      rect(bLeft + 2, topY + bodyH - 2, bW - 4, 1, 'b');
+
+      const wingUp = isJump || pose === 'celebrate2' || pose === 'petHappy' || isParade;
+      const wingMid = pose === 'walk1' || pose === 'focus2';
+      if (isHeart) {
+        rect(bLeft + 1, topY + 8, 3, 3, 'f');
+        rect(bLeft + bW - 4, topY + 8, 3, 3, 'f');
+        px(11, topY + 9, 'c');
+        px(13, topY + 9, 'c');
+        rect(11, topY + 10, 3, 1, 'c');
+        px(12, topY + 11, 'c');
+      } else if (wingUp) {
+        rect(bLeft - 2, topY + 4, 2, 3, 'f');
+        px(bLeft - 3, topY + 4, 'f');
+        rect(bLeft + bW, topY + 4, 2, 3, 'f');
+        px(bLeft + bW + 2, topY + 4, 'f');
+        if (isParade) {
+          px(bLeft - 3, topY + 3, 'g');
+          px(bLeft + bW + 2, topY + 3, 'g');
+        }
+      } else if (wingMid) {
+        rect(bLeft - 2, topY + 7, 2, 3, 'f');
+        rect(bLeft + bW, topY + 6, 2, 3, 'f');
+      } else {
+        rect(bLeft - 1, topY + 7, 2, 4, 's');
+        rect(bLeft + bW - 1, topY + 7, 2, 4, 's');
+      }
+
+      const footY = topY + bodyH;
+      if (pose === 'walk1' || pose === 'parade2') {
+        rect(bLeft + 1, footY, 3, 2, 'm');
+        rect(bLeft + bW - 4, footY - 1, 3, 2, 'o');
+      } else if (pose === 'walk2') {
+        rect(bLeft + 2, footY - 1, 3, 2, 'o');
+        rect(bLeft + bW - 4, footY, 3, 2, 'm');
+      } else {
+        rect(bLeft + 2, footY, 3, 1, 'm');
+        rect(bLeft + bW - 5, footY, 3, 1, 'm');
+      }
+
+      if (isFocus) {
+        const beatShift = pose === 'focus2' ? -1 : 0;
+        rect(bLeft + 2, topY - 1 + beatShift, bW - 4, 1, 'q');
+        px(bLeft + 1, topY + beatShift, 'q');
+        px(bLeft + bW - 2, topY + beatShift, 'q');
+        rect(bLeft - 1, topY + 3, 2, 3, 'q');
+        rect(bLeft + bW - 1, topY + 3, 2, 3, 'q');
+      }
+
+      const pEyeY = topY + 4;
+      const pLx = bLeft + 2;
+      const pRx = bLeft + bW - 4;
+      if (isBlink) {
+        rect(pLx, pEyeY + 1, 2, 1, 'e');
+        rect(pRx, pEyeY + 1, 2, 1, 'e');
+      } else if (isHappy || isSquish) {
+        px(pLx, pEyeY + 1, 'e');
+        px(pLx + 1, pEyeY, 'e');
+        px(pLx + 2, pEyeY + 1, 'e');
+        px(pRx - 1, pEyeY + 1, 'e');
+        px(pRx, pEyeY, 'e');
+        px(pRx + 1, pEyeY + 1, 'e');
+      } else {
+        const shift = isPeekL ? -1 : isPeekR ? 1 : 0;
+        rect(pLx + shift, pEyeY, 2, 2, 'e');
+        px(pLx + shift + (isPeekR ? 1 : 0), pEyeY, 'h');
+        rect(pRx + shift, pEyeY, 2, 2, 'e');
+        px(pRx + shift + (isPeekR ? 1 : 0), pEyeY, 'h');
+      }
+
+      px(bLeft + 1, pEyeY + 2, 'p');
+      px(bLeft + 2, pEyeY + 2, 'p');
+      px(bLeft + bW - 3, pEyeY + 2, 'p');
+      px(bLeft + bW - 2, pEyeY + 2, 'p');
+
+      const pMid = Math.floor(bLeft + bW / 2);
+      if (isEatOpen || isYawn) {
+        rect(pMid - 1, pEyeY + 1, 2, 1, 'm');
+        rect(pMid - 1, pEyeY + 2, 2, 2, 'p');
+        px(pMid, pEyeY + 2, 'e');
+        rect(pMid - 1, pEyeY + 4, 2, 1, 'o');
+      } else if (isEatChew) {
+        rect(pMid - 1, pEyeY + 2, 2, 1, 'm');
+        px(bLeft + 1, pEyeY + 3, 'p');
+        px(bLeft + bW - 2, pEyeY + 3, 'p');
+      } else {
+        rect(pMid - 1, pEyeY + 2, 2, 1, 'm');
+        px(pMid, pEyeY + 3, 'o');
+      }
+      return applyExtraOutline(g);
+    }
+
+    // 四足物种（cat / dog / redPanda）
+    const isCat = species === 'cat';
+    const isDog = species === 'dog';
+    const isPanda = species === 'redPanda';
+    const tailLift = pose === 'walk1' || pose === 'sit' || isHappy || pose === 'celebrate2' ? -1 : 0;
+    const ty = 15 + tailLift;
+    if (isCat) {
+      px(6, ty + 3, 'f');
+      px(5, ty + 3, 'f');
+      px(4, ty + 2, 'f');
+      px(4, ty + 1, 'f');
+      px(3, ty, 'f');
+      px(4, ty, 'b');
+      px(3, ty - 1, 'b');
+    } else if (isDog) {
+      rect(3, ty, 3, 3, 'f');
+      px(4, ty + 1, 'b');
+      px(6, ty + 2, 'f');
+      px(5, ty + 3, 'f');
+      px(3, ty, 'l');
+    } else {
+      rect(1, ty + 1, 6, 4, 'f');
+      rect(2, ty, 4, 2, 'f');
+      rect(2, ty + 1, 1, 4, 'l');
+      rect(4, ty + 1, 1, 4, 'l');
+    }
+
+    const hH = 10;
+    const bodyY = headY + hH;
+    const bH = 6;
+    const bX = 7;
+    const bW2 = 10;
+    rect(bX, bodyY, bW2, bH, 'f');
+    rect(bX + 2, bodyY + 1, bW2 - 4, bH - 2, 'b');
+
+    const pawCol = isPanda ? 's' : isDog ? 'b' : 'f';
+    const footY2 = bodyY + bH;
+    if (isHeart) {
+      rect(8, footY2, 2, 1, pawCol);
+      rect(14, footY2, 2, 1, pawCol);
+      rect(8, bodyY + 2, 2, 2, pawCol);
+      rect(14, bodyY + 2, 2, 2, pawCol);
+      px(11, bodyY + 1, 'c');
+      px(13, bodyY + 1, 'c');
+      rect(11, bodyY + 2, 3, 1, 'c');
+      px(12, bodyY + 3, 'c');
+    } else if (pose === 'walk1') {
+      rect(7, footY2, 2, 2, pawCol);
+      rect(15, footY2 - 1, 2, 2, pawCol);
+    } else if (pose === 'walk2') {
+      rect(8, footY2 - 1, 2, 2, pawCol);
+      rect(14, footY2, 2, 2, pawCol);
+    } else if (isSit || isFocus) {
+      rect(8, footY2 - 1, 2, 2, pawCol);
+      rect(14, footY2 - 1, 2, 2, pawCol);
+    } else if (isJump || pose === 'celebrate2' || isParade) {
+      rect(5, bodyY + (pose === 'parade2' ? 0 : 1), 2, 2, pawCol);
+      rect(17, bodyY + (pose === 'parade1' ? 0 : 1), 2, 2, pawCol);
+      rect(8, footY2, 2, 1, pawCol);
+      rect(14, footY2, 2, 1, pawCol);
+    } else {
+      rect(8, footY2, 2, 1, pawCol);
+      rect(14, footY2, 2, 1, pawCol);
+    }
+
+    if (isFocus) {
+      const tapOff = pose === 'focus2' ? -1 : 0;
+      rect(16, bodyY + 2 + tapOff, 2, 2, pawCol);
+    }
+    if (isYawn) {
+      rect(14, bodyY - 1, 2, 2, pawCol);
+    }
+
+    const hX = 5;
+    const hW = 14;
+    rect(hX + 1, headY, hW - 2, hH, 'f');
+    rect(hX, headY + 2, hW, hH - 3, 'f');
+    rect(hX + 3, headY + 1, hW - 6, 1, 'l');
+
+    const earTwitch = isDog && pose === 'focus2' ? -1 : 0;
+    if (isCat) {
+      rect(hX + 1, headY - 2, 3, 2, 'f');
+      px(hX + 2, headY - 3, 'f');
+      px(hX + 2, headY - 1, 'p');
+      rect(hX + hW - 4, headY - 2, 3, 2, 'f');
+      px(hX + hW - 3, headY - 3, 'f');
+      px(hX + hW - 3, headY - 1, 'p');
+      px(10, headY, 's');
+      px(12, headY, 's');
+      px(14, headY, 's');
+      px(12, headY + 1, 's');
+    } else if (isDog) {
+      rect(hX, headY - 2 + earTwitch, 3, 2, 'f');
+      px(hX + 1, headY - 3 + earTwitch, 'f');
+      px(hX + 1, headY - 1 + earTwitch, 'l');
+      rect(hX + hW - 3, headY - 2, 3, 2, 'f');
+      px(hX + hW - 2, headY - 3, 'f');
+      px(hX + hW - 2, headY - 1, 'l');
+      rect(hX + 1, headY + 6, hW - 2, hH - 6, 'b');
+      rect(hX + 4, headY + 5, hW - 8, 1, 'b');
+      rect(hX + 3, headY + 2, 2, 1, 'b');
+      rect(hX + hW - 5, headY + 2, 2, 1, 'b');
+    } else {
+      rect(hX - 1, headY - 2, 4, 4, 'b');
+      rect(hX, headY - 1, 2, 2, 'f');
+      rect(hX + hW - 3, headY - 2, 4, 4, 'b');
+      rect(hX + hW - 2, headY - 1, 2, 2, 'f');
+      rect(hX + 1, headY + 5, hW - 2, hH - 5, 'b');
+      rect(hX + 3, headY + 4, hW - 6, 1, 'b');
+      px(hX + 3, headY + 2, 'b');
+      px(hX + hW - 4, headY + 2, 'b');
+    }
+
+    const eyeY = headY + 4;
+    const lx = hX + 3;
+    const rx = hX + hW - 5;
+    if (isBlink) {
+      rect(lx, eyeY + 1, 2, 1, 'e');
+      rect(rx, eyeY + 1, 2, 1, 'e');
+    } else if (isHappy || isSquish) {
+      px(lx, eyeY + 1, 'e');
+      px(lx + 1, eyeY, 'e');
+      px(lx + 2, eyeY + 1, 'e');
+      px(rx - 1, eyeY + 1, 'e');
+      px(rx, eyeY, 'e');
+      px(rx + 1, eyeY + 1, 'e');
+    } else {
+      const shift = isPeekL ? -1 : isPeekR ? 1 : 0;
+      rect(lx + shift, eyeY, 2, 2, 'e');
+      px(lx + shift + (isPeekR ? 1 : 0), eyeY, 'h');
+      rect(rx + shift, eyeY, 2, 2, 'e');
+      px(rx + shift + (isPeekR ? 1 : 0), eyeY, 'h');
+    }
+
+    px(hX + 1, eyeY + 2, 'p');
+    px(hX + 2, eyeY + 2, 'p');
+    px(hX + hW - 3, eyeY + 2, 'p');
+    px(hX + hW - 2, eyeY + 2, 'p');
+
+    const midX = Math.floor(hX + hW / 2);
+    px(midX, eyeY + 2, 'm');
+    if (isDog) px(midX - 1, eyeY + 2, 'm');
+    if (isEatOpen || isYawn) {
+      rect(midX - 1, eyeY + 3, 3, 2, 'p');
+      px(midX, eyeY + 3, 'e');
+    } else if (isEatChew) {
+      px(midX - 1, eyeY + 3, 'k');
+      px(midX + 1, eyeY + 3, 'k');
+      px(hX + 1, eyeY + 3, 'l');
+      px(hX + hW - 2, eyeY + 3, 'l');
+    } else if (isPeekL || isPeekR) {
+      px(midX, eyeY + 3, 'e');
+    } else {
+      px(midX - 1, eyeY + 3, 'k');
+      px(midX + 1, eyeY + 3, 'k');
+    }
+
+    return applyExtraOutline(g);
+  }
+
+  function buildExtraFrameGrid(species, pose) {
+    if (pose === 'stretch1' || pose === 'stretch2' || pose === 'sig1' || pose === 'sig2') {
+      return buildSpecialExtraFrame(species, pose);
+    }
+    return buildExtraCoreFrame(species, pose);
+  }
+
+  const EXTRA_FRAMES = {};
+  const EXTRA_ANCHORS = {};
+  SPECIES_IDS.forEach(function (sp) {
+    const spFrames = {};
+    const spAnchors = {};
+    EXTRA_POSES.forEach(function (pose) {
+      spFrames[pose] = buildExtraFrameGrid(sp, pose);
+      spAnchors[pose] = getPoseMetrics(sp, pose);
+    });
+    EXTRA_FRAMES[sp] = Object.freeze(spFrames);
+    EXTRA_ANCHORS[sp] = Object.freeze(spAnchors);
+  });
+  Object.freeze(EXTRA_FRAMES);
+  Object.freeze(EXTRA_ANCHORS);
+
+  function getPoseFrame(species, pose) {
+    const sp = PALETTES[species] ? species : 'cat';
+    if (FRAMES[sp] && FRAMES[sp][pose]) return FRAMES[sp][pose];
+    if (EXTRA_FRAMES[sp] && EXTRA_FRAMES[sp][pose]) return EXTRA_FRAMES[sp][pose];
+    return FRAMES[sp].stand;
+  }
+
+  function getPoseAnchor(species, pose) {
+    const sp = PALETTES[species] ? species : 'cat';
+    if (ANCHORS[sp] && ANCHORS[sp][pose]) return ANCHORS[sp][pose];
+    if (EXTRA_ANCHORS[sp] && EXTRA_ANCHORS[sp][pose]) return EXTRA_ANCHORS[sp][pose];
+    return ANCHORS[sp].stand;
+  }
+
   /* Inline crisp pixel SVG string builder for #pet-picker-bar & #pet-settings-grid */
   function buildMiniPixelSvg(speciesId, className) {
     const sp = PALETTES[speciesId] ? speciesId : 'cat';
@@ -614,7 +1288,17 @@
         accessories: [],
         aura: 'none',
         actionBoost: 1,
+        levelIndex: 0,
       },
+      microTimer: 5.2,
+      microPose: null,
+      microLeft: 0,
+      focusHeartTimer: 18,
+      focusBlinkTimer: 3.6,
+      isFocusBlinking: false,
+      focusStayTimer: 0,
+      cue: null,
+      cueSeq: 0,
     };
   }
 
@@ -628,10 +1312,21 @@
     return state;
   }
 
+  function normalizeStageLevelIndex(value) {
+    if (typeof value !== 'number' || !isFinite(value)) return 0;
+    return Math.max(0, Math.min(4, Math.floor(value)));
+  }
+
   function spawnParticles(state, x, y, kind, count, rng) {
     const rand = typeof rng === 'function' ? rng : Math.random;
     const confetti = ['#E25947', '#F6C453', '#6DC497', '#7BAEEB'];
-    const treat = TREATS[TREAT_BY_SPECIES[state.species]] || TREATS.driedFish;
+    const activeTreatId =
+      state.reaction &&
+      state.reaction.treat &&
+      TREATS[state.reaction.treat.id]
+        ? state.reaction.treat.id
+        : TREAT_BY_SPECIES[state.species];
+    const treat = TREATS[activeTreatId] || TREATS.driedFish;
     for (let i = 0; i < count; i++) {
       state.particles.push({
         x: x + (rand() - 0.5) * 12,
@@ -647,7 +1342,13 @@
               ? treat.crumbColor
               : kind === 'zzz'
                 ? '#8F7A6E'
-                : '#E86161',
+                : kind === 'star'
+                  ? '#F6C453'
+                  : kind === 'note'
+                    ? '#D96B59'
+                    : kind === 'bigHeart'
+                      ? '#E86161'
+                      : '#E86161',
       });
     }
     if (state.particles.length > 28) {
@@ -659,14 +1360,36 @@
     const rand = typeof rng === 'function' ? rng : Math.random;
     const p = payload && typeof payload === 'object' ? payload : {};
     const boost = Math.max(0.8, Math.min(2, state.modifiers.actionBoost || 1));
-    const defaultDurations = { greet: 900, pet: 1100, celebrate: 2200, eat: 1600, levelUp: 2800 };
+    const levelIndex = (function () {
+      const raw = state.modifiers && typeof state.modifiers.levelIndex === 'number' ? state.modifiers.levelIndex : 0;
+      if (!isFinite(raw)) return 0;
+      return Math.max(0, Math.min(4, Math.floor(raw)));
+    })();
+    const combo =
+      levelIndex >= 1 && typeof p.combo === 'number' && isFinite(p.combo) && p.combo >= 2
+        ? Math.min(3, Math.floor(p.combo))
+        : 1;
+    let effectiveType = type;
+    if (type === 'signature' && levelIndex < 2) effectiveType = 'pet';
+    if (type === 'heartPose' && levelIndex < 3) effectiveType = 'pet';
+    if (type === 'parade' && levelIndex < 4) effectiveType = 'celebrate';
+    const defaultDurations = {
+      greet: 900,
+      pet: 1100,
+      celebrate: 2200,
+      eat: 1600,
+      levelUp: 2800,
+      signature: 1600,
+      heartPose: 1350,
+      parade: 2600,
+    };
     const duration =
       typeof p.durationMs === 'number' && p.durationMs > 0
         ? p.durationMs / 1000
-        : (defaultDurations[type] || 1100) / 1000;
+        : (defaultDurations[effectiveType] || 1100) / 1000;
 
     let treat = null;
-    if (type === 'eat') {
+    if (effectiveType === 'eat') {
       const treatId = p.treatId && TREATS[p.treatId] ? p.treatId : TREAT_BY_SPECIES[state.species];
       // Land treat 18-26px away so pet visibly scurries over and finishes within 1600ms!
       const goRight = state.x < (state.minX + state.maxX) * 0.52;
@@ -675,34 +1398,64 @@
         Math.min(state.maxX + 12, Math.round(state.x + (goRight ? 24 : -14)))
       );
       const startX = goRight ? Math.min(state.stageWidth - 8, landX + 16) : Math.max(6, landX - 16);
+      const domFly = p.domFly === true;
+      const handoffSec =
+        typeof p.handoffMs === 'number' && isFinite(p.handoffMs) && p.handoffMs >= 0
+          ? Math.min(1, p.handoffMs / 1000)
+          : 0.26;
+      const landY = DESK_TOP_Y - TREAT_HEIGHT + 1;
       treat = {
         id: treatId,
         startX: startX,
-        x: startX,
-        y: 6,
+        x: domFly ? landX : startX,
+        y: domFly ? landY : 6,
         landX: landX,
-        landY: DESK_TOP_Y - TREAT_HEIGHT + 1,
-        flyDuration: 0.32,
-        landed: false,
+        landY: landY,
+        flyDuration: domFly ? 0.01 : 0.32,
+        landed: domFly,
+        waitDomFly: domFly ? handoffSec : 0,
         bites: 4,
         biteTimer: 0,
+        hoppedAfter: false,
       };
     }
 
     state.reaction = {
-      type: type,
+      type: effectiveType,
       elapsed: 0,
       duration: duration,
       boost: boost,
       treat: treat,
+      levelIndex: levelIndex,
+      tier: state.modifiers && typeof state.modifiers.tier === 'number' ? state.modifiers.tier : 0,
+      combo: combo,
     };
 
     const particleCount = [2, 3, 4, 6][Math.min(3, Math.max(0, state.modifiers.tier || 0))];
     if (!state.reducedMotion) {
-      if (type === 'pet' || type === 'greet') {
+      if (effectiveType === 'pet') {
+        if (combo >= 2) {
+          spawnParticles(state, state.x + 12, PET_GROUND_Y + 4, 'bigHeart', particleCount + 1, rand);
+        } else {
+          spawnParticles(state, state.x + 12, PET_GROUND_Y + 4, 'heart', particleCount, rand);
+        }
+      } else if (effectiveType === 'greet') {
         spawnParticles(state, state.x + 12, PET_GROUND_Y + 4, 'heart', particleCount, rand);
-      } else if (type === 'celebrate' || type === 'levelUp') {
+      } else if (effectiveType === 'signature') {
+        spawnParticles(state, state.x + 12, PET_GROUND_Y + 3, 'bigHeart', 3, rand);
+        spawnParticles(state, state.x + 12, PET_GROUND_Y + 2, 'star', 4, rand);
+      } else if (effectiveType === 'heartPose') {
+        spawnParticles(state, state.x + 12, PET_GROUND_Y + 2, 'bigHeart', 3, rand);
+      } else if (effectiveType === 'parade') {
+        spawnParticles(state, state.x + 12, PET_GROUND_Y + 2, 'confetti', particleCount + 7, rand);
+        if (levelIndex >= 3) {
+          spawnParticles(state, state.x + 12, PET_GROUND_Y + 1, 'star', 4, rand);
+        }
+      } else if (effectiveType === 'celebrate' || effectiveType === 'levelUp') {
         spawnParticles(state, state.x + 12, PET_GROUND_Y + 2, 'confetti', particleCount + 4, rand);
+        if (levelIndex >= 3) {
+          spawnParticles(state, state.x + 12, PET_GROUND_Y + 1, 'star', 4, rand);
+        }
       }
     }
     return state;
@@ -714,6 +1467,9 @@
     state.subState = 'goto';
     state.targetX = clamped;
     state.subTimer = 4;
+    state.microPose = null;
+    state.microLeft = 0;
+    state.focusStayTimer = 0;
     return true;
   }
 
@@ -734,6 +1490,12 @@
             state.reaction.treat.x = state.x + (state.facing === 1 ? 18 : -4);
             state.reaction.treat.y = state.reaction.treat.landY;
           }
+        } else if (state.reaction.type === 'signature') {
+          state.pose = 'sig1';
+        } else if (state.reaction.type === 'heartPose') {
+          state.pose = 'heartPose';
+        } else if (state.reaction.type === 'parade') {
+          state.pose = 'parade2';
         } else if (state.reaction.type === 'celebrate' || state.reaction.type === 'levelUp') {
           state.pose = 'celebrate2';
         } else {
@@ -767,12 +1529,20 @@
     }
 
     state.y = PET_GROUND_Y;
+    const levelIndex = normalizeStageLevelIndex(
+      state.modifiers && typeof state.modifiers.levelIndex === 'number'
+        ? state.modifiers.levelIndex
+        : 0
+    );
 
     /* 1. Active Reaction Override */
     if (state.reaction) {
       const rx = state.reaction;
       rx.elapsed += dt;
       const hopLift = Math.round(2 + (rx.boost - 1) * 3);
+      const rxLevel = normalizeStageLevelIndex(
+        typeof rx.levelIndex === 'number' ? rx.levelIndex : levelIndex
+      );
 
       if (rx.type === 'pet') {
         if (rx.elapsed < 0.16) {
@@ -783,16 +1553,57 @@
         } else {
           state.pose = 'petHappy';
         }
+      } else if (rx.type === 'signature') {
+        const beat = Math.floor(rx.elapsed / 0.22) % 2;
+        state.pose = beat === 0 ? 'sig1' : 'sig2';
+        if (state.species === 'dog') {
+          state.facing = Math.floor(rx.elapsed / 0.18) % 2 === 0 ? 1 : -1;
+          state.y = PET_GROUND_Y - (beat === 0 ? 2 : 0);
+        } else if (state.species === 'penguin') {
+          state.x = Math.max(state.minX, Math.min(state.maxX, state.x + state.facing * 26 * dt));
+          if (state.x <= state.minX) state.facing = 1;
+          if (state.x >= state.maxX) state.facing = -1;
+        } else if (state.species === 'redPanda') {
+          state.y = PET_GROUND_Y - (beat === 0 ? 1 : 0);
+        }
+      } else if (rx.type === 'heartPose') {
+        state.pose = 'heartPose';
+        if (rx.elapsed < 0.25) state.y = PET_GROUND_Y - 2;
+      } else if (rx.type === 'parade' || (rx.type === 'levelUp' && rxLevel >= 4)) {
+        const beat = Math.floor(rx.elapsed / 0.22) % 2;
+        state.pose = beat === 0 ? 'parade1' : 'parade2';
+        state.y = beat === 0 ? PET_GROUND_Y - (hopLift + 2) : PET_GROUND_Y - 1;
+        if (rand() < dt * 7) {
+          spawnParticles(
+            state,
+            state.x + 12,
+            PET_GROUND_Y + 2,
+            rand() < 0.5 ? 'star' : 'heart',
+            1,
+            rand
+          );
+        }
+      } else if (rx.type === 'celebrate' || rx.type === 'levelUp') {
+        if (rxLevel >= 3) {
+          const beat = Math.floor(rx.elapsed / 0.22) % 2;
+          state.pose = beat === 0 ? 'celebrate1' : 'celebrate2';
+          const doubleHop = Math.floor(rx.elapsed / 0.14) % 3 !== 2;
+          state.y = beat === 0 || doubleHop ? PET_GROUND_Y - (hopLift + 2) : PET_GROUND_Y;
+        } else {
+          const beat = Math.floor(rx.elapsed / 0.24) % 2;
+          state.pose = beat === 0 ? 'celebrate1' : 'celebrate2';
+          state.y = beat === 0 ? PET_GROUND_Y - (hopLift + 2) : PET_GROUND_Y;
+        }
       } else if (rx.type === 'greet') {
         state.pose = rx.elapsed < 0.35 ? 'celebrate2' : 'petHappy';
         if (rx.elapsed >= 0.1 && rx.elapsed < 0.35) state.y = PET_GROUND_Y - hopLift;
-      } else if (rx.type === 'celebrate' || rx.type === 'levelUp') {
-        const beat = Math.floor(rx.elapsed / 0.24) % 2;
-        state.pose = beat === 0 ? 'celebrate1' : 'celebrate2';
-        state.y = beat === 0 ? PET_GROUND_Y - (hopLift + 2) : PET_GROUND_Y;
       } else if (rx.type === 'eat' && rx.treat) {
         const tr = rx.treat;
-        if (!tr.landed) {
+        if (tr.waitDomFly && tr.waitDomFly > 0) {
+          tr.waitDomFly -= dt;
+          state.facing = tr.landX >= state.x + 12 ? 1 : -1;
+          state.pose = 'petHappy';
+        } else if (!tr.landed) {
           const u = Math.min(1, rx.elapsed / tr.flyDuration);
           tr.x = tr.startX + (tr.landX - tr.startX) * u;
           tr.y = 6 + (tr.landY - 6) * u - Math.sin(u * Math.PI) * 14;
@@ -819,10 +1630,20 @@
               spawnParticles(state, tr.x + 4, tr.y + 3, 'crumb', 2, rand);
               if (tr.bites === 0) {
                 spawnParticles(state, state.x + 12, PET_GROUND_Y + 4, 'heart', 3, rand);
+                state.cueSeq = (state.cueSeq || 0) + 1;
+                state.cue = { seq: state.cueSeq, type: 'eatFinished', treatId: tr.id };
               }
             }
           } else {
             state.pose = 'petHappy';
+            if (rxLevel >= 1 && tr.hoppedAfter !== true) {
+              if (rx.elapsed >= rx.duration - 0.34 && rx.elapsed < rx.duration - 0.14) {
+                state.y = PET_GROUND_Y - 3;
+              }
+              if (rx.elapsed >= rx.duration - 0.14) {
+                tr.hoppedAfter = true;
+              }
+            }
           }
         }
       }
@@ -830,43 +1651,129 @@
       if (rx.elapsed >= rx.duration) {
         state.reaction = null;
       }
-    } else if (state.ambientAction === 'focus') {
-      /* 2. Focus Ambient: calmly walk to study spot & read pixel book / wear headphones */
-      const studyX = Math.round(state.stageWidth * 0.36);
-      const distF = studyX - state.x;
-      if (Math.abs(distF) > 1.8) {
-        state.facing = distF > 0 ? 1 : -1;
-        state.x += Math.sign(distF) * 24 * dt;
+    } else if (
+      state.subState === 'goto' &&
+      typeof state.targetX === 'number' &&
+      state.ambientAction !== 'longBreak'
+    ) {
+      /* 2. Summon: 全模式消费 goto（idle 32px/s，focus/shortBreak 44px/s 轻快小跑） */
+      const dg = state.targetX - state.x;
+      const speed = state.ambientAction === 'idle' ? 32 : 44;
+      if (Math.abs(dg) > 1.8) {
+        state.facing = dg > 0 ? 1 : -1;
+        state.x += Math.sign(dg) * speed * dt;
         state.pose = WALK_CYCLE[state.walkCycleIdx];
       } else {
-        state.x = studyX;
-        state.facing = 1;
-        state.pose = Math.floor(state.time * 1.4) % 2 === 0 ? 'focus1' : 'focus2';
+        state.x = state.targetX;
+        state.targetX = null;
+        state.subState = 'sit';
+        state.subTimer = 2.4;
+        state.focusStayTimer = state.ambientAction === 'focus' ? 0.9 : 0;
+        state.pose = 'petHappy';
+        state.cueSeq = (state.cueSeq || 0) + 1;
+        state.cue = { seq: state.cueSeq, type: 'arrive' };
+        if (levelIndex >= 1) {
+          state.y = PET_GROUND_Y - 2;
+          spawnParticles(state, state.x + 12, PET_GROUND_Y + 3, 'note', 2, rand);
+        }
+      }
+    } else if (state.ambientAction === 'focus') {
+      /* 3. Focus Ambient: calmly walk to study spot + slow blink + Lv.3+ quiet heart cheer */
+      if (state.focusStayTimer > 0) {
+        state.focusStayTimer -= dt;
+        state.pose = 'petHappy';
+      } else {
+        const studyX = Math.round(state.stageWidth * 0.36);
+        const distF = studyX - state.x;
+        if (Math.abs(distF) > 1.8) {
+          state.facing = distF > 0 ? 1 : -1;
+          state.x += Math.sign(distF) * 24 * dt;
+          state.pose = WALK_CYCLE[state.walkCycleIdx];
+        } else {
+          state.x = studyX;
+          state.facing = 1;
+          if (levelIndex >= 3) {
+            state.focusHeartTimer -= dt;
+            if (state.focusHeartTimer <= 0) {
+              state.microPose = 'heartPose';
+              state.microLeft = 0.95;
+              state.focusHeartTimer = 18 + rand() * 8;
+              spawnParticles(state, state.x + 12, PET_GROUND_Y + 3, 'heart', 2, rand);
+              if (levelIndex >= 4) {
+                spawnParticles(state, state.x + 12, PET_GROUND_Y + 1, 'star', 1, rand);
+              }
+            }
+          }
+          if (state.microLeft > 0 && state.microPose === 'heartPose') {
+            state.microLeft -= dt;
+            state.pose = 'heartPose';
+            if (state.microLeft <= 0) {
+              state.microPose = null;
+              state.microLeft = 0;
+            }
+          } else {
+            state.focusBlinkTimer -= dt;
+            if (state.focusBlinkTimer <= 0) {
+              state.isFocusBlinking = !state.isFocusBlinking;
+              state.focusBlinkTimer = state.isFocusBlinking ? 0.14 : 3.6 + rand() * 2.2;
+            }
+            if (state.isFocusBlinking) {
+              state.pose = 'focusBlink';
+            } else {
+              state.pose = Math.floor(state.time * 1.4) % 2 === 0 ? 'focus1' : 'focus2';
+            }
+          }
+        }
       }
     } else if (state.ambientAction === 'longBreak') {
-      /* 3. Long Break Ambient: curled nap + gentle Zzz */
+      /* 4. Long Break Ambient: curled nap + gentle Zzz */
       state.pose = Math.floor(state.time * 1.2) % 2 === 0 ? 'sleep1' : 'sleep2';
       if (rand() < dt * 1.1) {
         spawnParticles(state, state.x + 14, PET_GROUND_Y + 8, 'zzz', 1, rand);
       }
     } else if (state.ambientAction === 'shortBreak') {
-      /* 4. Short Break Ambient: relaxed wagging / occasional stretch hop */
-      const phase = Math.floor(state.time * 1.6) % 4;
-      state.pose = phase === 3 ? 'petHappy' : state.isBlinking ? 'sitBlink' : 'sit';
-    } else {
-      /* 5. Idle Ambient: Autonomous stroll / sit / occasional nap / walk-to-click */
-      if (state.subState === 'goto' && typeof state.targetX === 'number') {
-        const dg = state.targetX - state.x;
-        if (Math.abs(dg) > 1.8) {
-          state.facing = dg > 0 ? 1 : -1;
-          state.x += Math.sign(dg) * 32 * dt;
-          state.pose = WALK_CYCLE[state.walkCycleIdx];
+      /* 5. Short Break Ambient: stretch / yawn / curious peek (Lv.1+ adds stretch & yawn) */
+      if (levelIndex < 1) {
+        const cycle = state.time % 4.4;
+        if (cycle < 2.4) {
+          state.pose = state.isBlinking ? 'sitBlink' : 'sit';
+        } else if (cycle < 3.4) {
+          state.pose = Math.floor(cycle * 3) % 2 === 0 ? 'peekL' : 'peekR';
         } else {
-          state.x = state.targetX;
-          state.targetX = null;
-          state.subState = 'sit';
-          state.subTimer = 2.4;
           state.pose = 'petHappy';
+          if (cycle > 3.65 && cycle < 3.95) state.y = PET_GROUND_Y - 2;
+        }
+      } else {
+        const cycle = state.time % 6.4;
+        if (cycle < 1.8) {
+          state.pose = state.isBlinking ? 'sitBlink' : 'sit';
+        } else if (cycle < 2.6) {
+          state.pose = 'stretch1';
+        } else if (cycle < 3.4) {
+          state.pose = 'stretch2';
+        } else if (cycle < 4.2) {
+          state.pose = 'yawn';
+        } else if (cycle < 5.2) {
+          state.pose = Math.floor(cycle * 2) % 2 === 0 ? 'peekL' : 'peekR';
+        } else {
+          state.pose = 'petHappy';
+          if (cycle > 5.4 && cycle < 5.7) state.y = PET_GROUND_Y - 2;
+        }
+      }
+    } else {
+      /* 6. Idle Ambient: stroll / sit / nap / micro-life (peek, stretch, yawn, heart) */
+      if (state.microLeft > 0) {
+        state.microLeft -= dt;
+        if (state.microPose === 'stretch') {
+          state.pose = state.microLeft > 0.75 ? 'stretch1' : 'stretch2';
+        } else if (state.microPose === 'peek') {
+          state.pose = state.microLeft > 0.6 ? 'peekL' : 'peekR';
+        } else if (state.microPose) {
+          state.pose = state.microPose;
+        }
+        if (state.microLeft <= 0) {
+          state.microPose = null;
+          state.microLeft = 0;
         }
       } else {
         state.subTimer -= dt;
@@ -875,6 +1782,10 @@
           if (state.subState === 'walk') {
             state.subState = roll < 0.78 ? 'sit' : 'nap';
             state.subTimer = state.subState === 'nap' ? 3.2 : 2.0 + rand() * 1.8;
+            if (levelIndex >= 1 && state.subState === 'nap') {
+              state.microPose = 'yawn';
+              state.microLeft = 0.68;
+            }
           } else {
             state.subState = 'walk';
             state.subTimer = 2.4 + rand() * 2.4;
@@ -898,7 +1809,27 @@
             spawnParticles(state, state.x + 14, PET_GROUND_Y + 8, 'zzz', 1, rand);
           }
         } else {
-          state.pose = state.isBlinking ? 'sitBlink' : state.walkCycleIdx < 2 ? 'sit' : 'stand';
+          state.microTimer -= dt;
+          if (state.microTimer <= 0) {
+            state.microTimer = 4.2 + rand() * 2.4;
+            const pool = ['peek'];
+            if (levelIndex >= 1) pool.push('stretch', 'yawn');
+            if (levelIndex >= 3) pool.push('heartPose');
+            const pick = pool[Math.floor(rand() * pool.length) % pool.length];
+            state.microPose = pick;
+            state.microLeft = pick === 'stretch' ? 1.5 : pick === 'peek' ? 1.2 : 0.9;
+            if (pick === 'heartPose') {
+              spawnParticles(state, state.x + 12, PET_GROUND_Y + 3, 'heart', 2, rand);
+              if (levelIndex >= 4) {
+                spawnParticles(state, state.x + 12, PET_GROUND_Y + 1, 'star', 1, rand);
+              }
+            }
+          }
+          if (levelIndex >= 1) {
+            state.pose = state.isBlinking ? 'sitBlink' : 'sit';
+          } else {
+            state.pose = state.isBlinking ? 'sitBlink' : state.walkCycleIdx < 2 ? 'sit' : 'stand';
+          }
         }
       }
     }
@@ -926,17 +1857,24 @@
     PET_GROUND_Y: PET_GROUND_Y,
     SPECIES_IDS: SPECIES_IDS,
     POSES: POSES,
+    EXTRA_POSES: EXTRA_POSES,
     WALK_CYCLE: WALK_CYCLE,
     TREAT_BY_SPECIES: TREAT_BY_SPECIES,
     PALETTES: PALETTES,
     TREATS: TREATS,
     CROWN_GRID: CROWN_GRID,
+    SPECIES_SIGNATURE_META: SPECIES_SIGNATURE_META,
     DESK_THEMES: DESK_THEMES,
     FRAMES: FRAMES,
     ANCHORS: ANCHORS,
+    EXTRA_FRAMES: EXTRA_FRAMES,
+    EXTRA_ANCHORS: EXTRA_ANCHORS,
     MINI_HEADS: MINI_HEADS,
     getPoseMetrics: getPoseMetrics,
     buildPetFrameGrid: buildPetFrameGrid,
+    buildExtraFrameGrid: buildExtraFrameGrid,
+    getPoseFrame: getPoseFrame,
+    getPoseAnchor: getPoseAnchor,
     buildMiniPixelSvg: buildMiniPixelSvg,
     createPixelStageState: createPixelStageState,
     resizePixelStage: resizePixelStage,

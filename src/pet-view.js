@@ -51,6 +51,20 @@
     return null;
   })();
 
+  const AudioFx = (function () {
+    if (typeof globalThis !== 'undefined' && globalThis.PomodoroAudio) {
+      return globalThis.PomodoroAudio;
+    }
+    if (typeof require === 'function') {
+      try {
+        return require('./audio.js');
+      } catch (error) {
+        return null;
+      }
+    }
+    return null;
+  })();
+
   /* ======================================================================
      像素头像 / 精灵渲染辅助（纯内联像素 SVG + 整数倍 Canvas）
      ====================================================================== */
@@ -110,6 +124,9 @@
       getAmbientAction: function () {
         return 'idle';
       },
+      getStageInfo: function () {
+        return null;
+      },
     };
   }
 
@@ -141,6 +158,12 @@
   let pickerOpen = false;
   let lineCounters = {};
   let bodyObserver = null;
+  let comboChipEl = null;
+  let comboChipTimer = null;
+  let petCombo = { count: 0, lastAt: 0 };
+  let lastCueSeq = 0;
+  let levelCelebrateTimer = null;
+  let lastStageAmbient = null;
 
   /* 像素舞台运行态 */
   let stageState = null;
@@ -156,8 +179,20 @@
   const frameCache = new Map();
 
   const HEART_GRID = Object.freeze(['.x.x.', 'xxxxx', '.xxx.', '..x..']);
+  const BIG_HEART_GRID = Object.freeze([
+    '.xx.xx.',
+    'xxxxxxx',
+    'xxxxxxx',
+    '.xxxxx.',
+    '..xxx..',
+    '...x...',
+  ]);
   const ZZZ_GRID = Object.freeze(['xxx', '.x.', 'xxx']);
-  const MAX_FRAME_CACHE = 128;
+  const NOTE_GRID = Object.freeze(['..xx.', '..x.x', '..x..', 'xxx..', 'xxx..']);
+  const MAX_FRAME_CACHE = 320;
+  const EXTRA_REACTION_TYPES = Object.freeze(['signature', 'heartPose', 'parade']);
+  const EXTRA_REACTION_PRIORITIES = Object.freeze({ signature: 3, heartPose: 3, parade: 5 });
+  const EXTRA_REACTION_DURATIONS = Object.freeze({ signature: 1600, heartPose: 1350, parade: 2600 });
 
   function resolveStorage() {
     try {
@@ -213,6 +248,8 @@
       accessories: safe.accessories.slice(),
       aura: safe.aura,
       actionBoost: safe.actionBoost,
+      levelIndex:
+        safe.levelIndex === null || typeof safe.levelIndex === 'undefined' ? 0 : safe.levelIndex,
     };
   }
 
@@ -265,7 +302,9 @@
     off.height = Pixels.SPRITE_SIZE;
     const g = off.getContext('2d');
     const frame =
-      (Pixels.FRAMES[species] && Pixels.FRAMES[species][pose]) || Pixels.FRAMES.cat.stand;
+      typeof Pixels.getPoseFrame === 'function'
+        ? Pixels.getPoseFrame(species, pose)
+        : (Pixels.FRAMES[species] && Pixels.FRAMES[species][pose]) || Pixels.FRAMES.cat.stand;
     const pal = Pixels.PALETTES[species] || Pixels.PALETTES.cat;
     if (g) {
       for (let y = 0; y < Pixels.SPRITE_SIZE; y++) {
@@ -371,15 +410,48 @@
 
   function drawPetAndAccessories(ctx, state) {
     const species = Pixels.PALETTES[state.species] ? state.species : 'cat';
-    const pose = Pixels.FRAMES[species] && Pixels.FRAMES[species][state.pose] ? state.pose : 'stand';
+    const hasFrame =
+      Pixels.FRAMES[species] && Pixels.FRAMES[species][state.pose]
+        ? true
+        : Pixels.EXTRA_FRAMES &&
+          Pixels.EXTRA_FRAMES[species] &&
+          Pixels.EXTRA_FRAMES[species][state.pose]
+          ? true
+          : false;
+    const pose = hasFrame ? state.pose : 'stand';
     const ox = Math.round(state.x) + stageOffset;
     const oy = Math.round(state.y);
+    const pal = Pixels.PALETTES[species];
+    const mods = state.modifiers || {};
+    const aura = mods.aura || 'none';
+
+    /* 实体化 warm / glow / radiant 像素光环 */
+    if (aura !== 'none' && !state.reducedMotion) {
+      const pulse = Math.floor(state.time * 2.5) % 2;
+      if (aura === 'warm') {
+        ctx.fillStyle = 'rgba(246, 196, 83, 0.18)';
+        ctx.fillRect(ox + 3, oy + 19, 18, 3);
+      } else if (aura === 'glow') {
+        ctx.fillStyle = 'rgba(246, 196, 83, 0.22)';
+        ctx.fillRect(ox + 2 - pulse, oy + 18, 20 + pulse * 2, 4);
+      } else if (aura === 'radiant') {
+        ctx.fillStyle = 'rgba(246, 196, 83, 0.28)';
+        ctx.fillRect(ox + 1 - pulse, oy + 17, 22 + pulse * 2, 5);
+        ctx.fillStyle = 'rgba(255, 243, 184, 0.45)';
+        ctx.fillRect(ox + 5, oy + 19, 14, 2);
+      }
+    } else if (aura !== 'none') {
+      ctx.fillStyle = aura === 'radiant' ? 'rgba(246, 196, 83, 0.28)' : 'rgba(246, 196, 83, 0.2)';
+      ctx.fillRect(ox + 3, oy + 19, 18, 3);
+    }
+
     const frame = getFrameCanvas(species, pose, state.facing < 0);
     ctx.drawImage(frame, ox, oy, Pixels.SPRITE_SIZE, Pixels.SPRITE_SIZE);
 
-    const anchor = Pixels.ANCHORS[species][pose];
-    const pal = Pixels.PALETTES[species];
-    const mods = state.modifiers || {};
+    const anchor =
+      typeof Pixels.getPoseAnchor === 'function'
+        ? Pixels.getPoseAnchor(species, pose)
+        : Pixels.ANCHORS[species][pose];
     const accessories = Array.isArray(mods.accessories) ? mods.accessories : [];
     const hasAccessory = function (id) {
       return accessories.indexOf(id) !== -1;
@@ -410,7 +482,7 @@
       const tw = Math.floor(state.time * 3) % 2;
       drawSparkle(ctx, ox + 1, oy + 4 + tw, pal);
       drawSparkle(ctx, ox + 22, oy + 3 - tw, pal);
-      if (mods.aura === 'glow' || mods.aura === 'radiant') {
+      if (aura === 'glow' || aura === 'radiant') {
         const crownTop = Math.max(0, oy + anchor.headY - 5 + tw);
         drawSparkle(ctx, ox + 11, crownTop, { g: '#F7B6C2', r: '#FFE3EA' });
       }
@@ -430,6 +502,7 @@
   function drawTreatLayer(ctx, state) {
     const rx = state.reaction;
     if (!rx || rx.type !== 'eat' || !rx.treat || rx.treat.bites <= 0) return;
+    if (rx.treat.waitDomFly && rx.treat.waitDomFly > 0) return;
     const treat = Pixels.TREATS[rx.treat.id];
     if (!treat) return;
     drawPixelGrid(
@@ -463,8 +536,14 @@
       const py = Math.round(p.y);
       if (p.kind === 'heart') {
         drawGlyph(ctx, HEART_GRID, px - 2, py - 2, p.color || '#E86161');
+      } else if (p.kind === 'bigHeart') {
+        drawGlyph(ctx, BIG_HEART_GRID, px - 3, py - 3, p.color || '#E86161');
       } else if (p.kind === 'zzz') {
         drawGlyph(ctx, ZZZ_GRID, px, py, p.color || '#8F7A6E');
+      } else if (p.kind === 'note') {
+        drawGlyph(ctx, NOTE_GRID, px - 2, py - 2, p.color || '#D96B59');
+      } else if (p.kind === 'star') {
+        drawSparkle(ctx, px - 1, py - 1, { g: '#F6C453', r: '#FFF3B8' });
       } else {
         ctx.fillStyle = p.color || '#F6C453';
         ctx.fillRect(px, py, 2, 2);
@@ -565,9 +644,43 @@
         Pixels.stepPixelStage(stageState, slice);
         remaining -= slice;
       }
+      handleStageCue();
     }
     renderStage();
     rafId = window.requestAnimationFrame(onFrame);
+  }
+
+  function handleStageCue() {
+    if (!stageState || !stageState.cue) return;
+    const cue = stageState.cue;
+    if (cue.seq === lastCueSeq) return;
+    lastCueSeq = cue.seq;
+    if (cue.type === 'arrive' && currentLevelIndex() >= 1) {
+      say(pickNextLine(currentSpecies, 'summon'), { priority: 'normal', durationMs: 2600 });
+    } else if (cue.type === 'eatFinished') {
+      dispatchPetEvent('pet:eat-complete', {
+        species: currentSpecies,
+        treatId: cue.treatId || null,
+        at: Date.now(),
+      });
+    }
+  }
+
+  function getStageInfo() {
+    if (!stageState || !Pixels) return null;
+    const goRight = stageState.x < (stageState.minX + stageState.maxX) * 0.52;
+    const landX = Math.max(
+      stageState.minX + 6,
+      Math.min(stageState.maxX + 12, Math.round(stageState.x + (goRight ? 24 : -14)))
+    );
+    return {
+      stageX: stageState.x,
+      stageOffset: stageOffset,
+      logicalWidth: logicalWidth,
+      logicalHeight: Pixels.STAGE_LOGICAL_HEIGHT,
+      landX: landX,
+      ambientAction: stageState.ambientAction,
+    };
   }
 
   function startLoop() {
@@ -652,7 +765,7 @@
 
   function removeActionClasses() {
     if (!avatarBtn) return;
-    Core.ACTION_TYPES.forEach(function (action) {
+    Core.ACTION_TYPES.concat(EXTRA_REACTION_TYPES).forEach(function (action) {
       avatarBtn.classList.remove('pet-action-' + action);
     });
   }
@@ -724,10 +837,12 @@
       '</div>' +
       '<button type="button" class="pet-avatar-btn pet-desk-btn" id="pet-avatar-btn" data-testid="pet-avatar-btn" aria-label="" title="">' +
       '<canvas class="pet-pixel-canvas" id="pet-pixel-canvas" aria-hidden="true"></canvas>' +
+      '<span class="pet-combo-chip" id="pet-combo-chip" data-testid="pet-combo-chip" aria-hidden="true"></span>' +
       '</button>';
     avatarBtn = document.getElementById('pet-avatar-btn');
     canvasEl = document.getElementById('pet-pixel-canvas');
     canvasCtx = canvasEl && typeof canvasEl.getContext === 'function' ? canvasEl.getContext('2d') : null;
+    comboChipEl = document.getElementById('pet-combo-chip');
     switcherTrigger = document.getElementById('pet-switcher-trigger');
     switcherName = document.getElementById('pet-switcher-name');
     ambientLabelEl = document.getElementById('pet-ambient-label');
@@ -829,6 +944,7 @@
     bubbleEl.textContent = content;
     bubbleEl.classList.remove('is-empty');
     bubbleEl.classList.add('is-visible');
+    bubbleEl.classList.toggle('is-highlight', priority === 'high');
     const token = {};
     const timer = window.setTimeout(function () {
       if (!currentSpeech || currentSpeech.token !== token) return;
@@ -836,6 +952,7 @@
       bubbleEl.textContent = '';
       bubbleEl.classList.remove('is-visible');
       bubbleEl.classList.add('is-empty');
+      bubbleEl.classList.remove('is-highlight');
     }, durationMs);
     currentSpeech = {
       text: content,
@@ -877,7 +994,7 @@
   function handleReactionSpeech(type, payload) {
     if (payload && payload.speech === false) return;
     if (payload && typeof payload.speech === 'string' && payload.speech.trim()) {
-      const isHigh = type === 'levelUp';
+      const isHigh = type === 'levelUp' || type === 'parade' || type === 'signature';
       say(payload.speech, { priority: isHigh ? 'high' : 'normal', durationMs: isHigh ? 3200 : 2600 });
       return;
     }
@@ -887,7 +1004,109 @@
       say(pickNextLine(currentSpecies, 'pet'), { priority: 'normal' });
     } else if (type === 'celebrate') {
       say(pickNextLine(currentSpecies, 'complete'), { priority: 'normal' });
+    } else if (type === 'signature') {
+      say(pickNextLine(currentSpecies, 'signature'), { priority: 'high', durationMs: 3400 });
+    } else if (type === 'parade') {
+      say(pickNextLine(currentSpecies, 'complete'), { priority: 'high', durationMs: 3200 });
     }
+  }
+
+  function currentLevelIndex() {
+    const raw = currentModifiers && typeof currentModifiers.levelIndex === 'number'
+      ? currentModifiers.levelIndex
+      : 0;
+    if (!isFinite(raw)) return 0;
+    return Math.max(0, Math.min(4, Math.floor(raw)));
+  }
+
+  function isSoundOn() {
+    const btn = document.getElementById('sound-toggle-btn');
+    if (!btn) return true;
+    return !btn.classList.contains('is-muted');
+  }
+
+  function playSoundSafely(opts) {
+    if (!AudioFx || !isSoundOn()) return;
+    try {
+      if (typeof AudioFx.unlockAudio === 'function') {
+        AudioFx.unlockAudio();
+      }
+      if (typeof AudioFx.playTreatFeedback === 'function') {
+        AudioFx.playTreatFeedback(opts);
+      }
+    } catch (error) {
+      /* 音效失败不影响宠物互动 */
+    }
+  }
+
+  function showComboChip(text) {
+    if (!comboChipEl) return;
+    comboChipEl.textContent = text;
+    comboChipEl.classList.add('is-visible');
+    if (comboChipTimer) {
+      window.clearTimeout(comboChipTimer);
+    }
+    comboChipTimer = window.setTimeout(function () {
+      comboChipTimer = null;
+      if (comboChipEl) comboChipEl.classList.remove('is-visible');
+    }, 1650);
+  }
+
+  function hideComboChip() {
+    if (comboChipTimer) {
+      window.clearTimeout(comboChipTimer);
+      comboChipTimer = null;
+    }
+    if (comboChipEl) comboChipEl.classList.remove('is-visible');
+  }
+
+  function resetPetCombo() {
+    petCombo = { count: 0, lastAt: 0 };
+    hideComboChip();
+  }
+
+  function isValidReactionTypeLocal(type) {
+    return Core.isValidReactionType(type) || EXTRA_REACTION_TYPES.indexOf(type) !== -1;
+  }
+
+  function getReactionPriorityLocal(type) {
+    if (Core.isValidReactionType(type)) return Core.getReactionPriority(type);
+    return EXTRA_REACTION_PRIORITIES[type] || 0;
+  }
+
+  function getReactionDurationLocal(type, overrideMs) {
+    if (Core.isValidReactionType(type)) return Core.getReactionDuration(type, overrideMs);
+    const base = EXTRA_REACTION_DURATIONS[type] || 0;
+    if (typeof overrideMs === 'number' && isFinite(overrideMs) && overrideMs > 0) {
+      return Math.min(6000, Math.max(200, Math.round(overrideMs)));
+    }
+    return base;
+  }
+
+  function resetStageTransient() {
+    if (!stageState) return;
+    if (stageState.subState === 'goto' || typeof stageState.targetX === 'number') {
+      stageState.subState = 'walk';
+      stageState.targetX = null;
+    }
+    stageState.focusStayTimer = 0;
+    stageState.microPose = null;
+    stageState.microLeft = 0;
+    stageState.cue = null;
+  }
+
+  function flashLevelCelebrating() {
+    if (!avatarBtn) return;
+    avatarBtn.classList.remove('is-level-celebrating');
+    void avatarBtn.offsetWidth;
+    avatarBtn.classList.add('is-level-celebrating');
+    if (levelCelebrateTimer) {
+      window.clearTimeout(levelCelebrateTimer);
+    }
+    levelCelebrateTimer = window.setTimeout(function () {
+      levelCelebrateTimer = null;
+      if (avatarBtn) avatarBtn.classList.remove('is-level-celebrating');
+    }, 1300);
   }
 
   function endReaction() {
@@ -919,14 +1138,14 @@
   }
 
   function startReactionInternal(type, payload, options) {
-    if (!Core.isValidReactionType(type) || !avatarBtn || !initialized) return false;
+    if (!isValidReactionTypeLocal(type) || !avatarBtn || !initialized) return false;
     const opts = options || {};
-    const priority = Core.getReactionPriority(type);
+    const priority = getReactionPriorityLocal(type);
     if (activeReaction && priority < activeReaction.priority) {
       return false;
     }
     const safePayload = payload && typeof payload === 'object' ? payload : null;
-    const durationMs = Core.getReactionDuration(type, safePayload ? safePayload.durationMs : undefined);
+    const durationMs = getReactionDurationLocal(type, safePayload ? safePayload.durationMs : undefined);
 
     if (activeReaction && activeReaction.timer) {
       window.clearTimeout(activeReaction.timer);
@@ -949,8 +1168,15 @@
       Pixels.triggerPixelReaction(stageState, type, {
         durationMs: durationMs,
         treatId: safePayload && typeof safePayload.treatId === 'string' ? safePayload.treatId : undefined,
+        combo: safePayload && typeof safePayload.combo === 'number' ? safePayload.combo : undefined,
+        domFly: Boolean(safePayload && safePayload.domFly === true),
+        handoffMs: safePayload && typeof safePayload.handoffMs === 'number' ? safePayload.handoffMs : undefined,
       });
       requestRender();
+    }
+
+    if (type === 'levelUp' || type === 'parade') {
+      flashLevelCelebrating();
     }
 
     const token = { type: type };
@@ -1043,6 +1269,8 @@
 
     cancelActiveReaction();
     clearSpeech();
+    resetPetCombo();
+    resetStageTransient();
     syncStageSpecies();
     syncStageEnvironment();
     updateSpeciesUI();
@@ -1062,7 +1290,49 @@
 
   function handlePetClick() {
     if (!initialized || !avatarBtn) return;
-    startReactionInternal('pet', null, { suppressSpeech: true });
+    const now = Date.now();
+    petCombo = Core.advancePetCombo(petCombo, now);
+    const combo = petCombo.count;
+    const levelIndex = currentLevelIndex();
+    let deliveredSpeech = false;
+
+    if (combo === 3 && levelIndex >= 2) {
+      const started = startReactionInternal(
+        'signature',
+        { combo: 3, speech: pickNextLine(currentSpecies, 'signature') },
+        { suppressSpeech: true }
+      );
+      if (started) {
+        playSoundSafely({ variant: 'signature' });
+        const meta =
+          Pixels && Pixels.SPECIES_SIGNATURE_META
+            ? Pixels.SPECIES_SIGNATURE_META[currentSpecies]
+            : null;
+        showComboChip('✨ 3连招牌 · ' + (meta ? meta.name : '专属撒娇') + '！');
+        say(pickNextLine(currentSpecies, 'signature'), { priority: 'high', durationMs: 3400 });
+        deliveredSpeech = true;
+      } else {
+        startReactionInternal('pet', { combo: 1 }, { suppressSpeech: true });
+      }
+    } else if (combo === 2 && levelIndex >= 1) {
+      const started = startReactionInternal('pet', { combo: 2 }, { suppressSpeech: true });
+      if (started) {
+        playSoundSafely({ variant: 'pet', combo: 2 });
+        showComboChip(
+          levelIndex >= 2 ? '💕 连摸 ×2（再点1下触发招牌！）' : '💕 连摸 ×2 · 蹭蹭你！'
+        );
+        say(pickNextLine(currentSpecies, 'combo'), { priority: 'high', durationMs: 2800 });
+        deliveredSpeech = true;
+      }
+    } else {
+      const started = startReactionInternal('pet', { combo: 1 }, { suppressSpeech: true });
+      if (started) {
+        playSoundSafely({ variant: 'pet', combo: 1 });
+        if (levelIndex >= 2) {
+          showComboChip('摸头 ×1（连点3下出招牌）');
+        }
+      }
+    }
 
     const detail = {
       species: currentSpecies,
@@ -1077,7 +1347,7 @@
     } catch (error) {
       notCanceled = true;
     }
-    if (notCanceled) {
+    if (notCanceled && !deliveredSpeech) {
       say(pickNextLine(currentSpecies, 'pet'), { priority: 'normal', durationMs: 2600 });
     }
   }
@@ -1104,6 +1374,10 @@
     const center = stageState.x + 12;
     if (Math.abs(clickX - center) <= 22) {
       handlePetClick();
+      return;
+    }
+    if (stageState.ambientAction === 'longBreak') {
+      say('嘘…正在香甜补觉呢，等长休结束再玩吧~', { priority: 'normal', durationMs: 2600 });
       return;
     }
     const started = Pixels.commandWalkTo(stageState, clickX);
@@ -1350,6 +1624,12 @@
     }
     markNeedsResize();
     syncStageEnvironment();
+    if (current.mode !== prev.mode || current.status !== prev.status) {
+      resetPetCombo();
+    }
+    if (current.action !== prev.action) {
+      resetStageTransient();
+    }
     if (!activeReaction) {
       applyAmbientActionClass(current.action);
     }
@@ -1357,6 +1637,9 @@
 
     const becameCompleted = current.status === 'completed' && prev.status !== 'completed';
     if (becameCompleted && current.mode === 'focus') {
+      if (activeReaction && activeReaction.type === 'celebrate') {
+        return;
+      }
       startReactionInternal('celebrate', null, { suppressSpeech: false });
       return;
     }
@@ -1455,6 +1738,7 @@
       const state = readBodyState();
       return state.action;
     },
+    getStageInfo: getStageInfo,
   };
 
   if (document.readyState === 'loading') {

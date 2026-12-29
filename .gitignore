@@ -20,3 +20,10 @@ Desktop.ini
 .env
 .env.*
 !.env.example
+
+# 桌面壳（Tauri v2）构建产物、临时前端 staging 与本地测试配置
+desktop/.dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/dist/
+desktop/.smoke/

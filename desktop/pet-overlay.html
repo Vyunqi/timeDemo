@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>timeDemo 桌面小宠</title>
+  <link rel="stylesheet" href="./pet-overlay.css" />
+  <script defer src="../src/pet-core.js"></script>
+  <script defer src="../src/pet-pixels.js"></script>
+  <script defer src="../src/audio.js"></script>
+  <script defer src="./shared/contract.js"></script>
+  <script defer src="./shared/dpi-canvas.js"></script>
+  <script defer src="./shared/pet-backgrounds.js"></script>
+  <script defer src="./shared/pet-scene-ai.js"></script>
+  <script defer src="./pet-overlay.js"></script>
+</head>
+<body data-mode="focus" data-status="idle" data-shape="capsule" data-dragging="false" data-reduced-motion="false" data-locked="false">
+  <div class="pet-root" id="pet-root">
+    <div class="speech-bubble is-empty" id="speech-bubble" aria-hidden="true"></div>
+
+    <div class="completion-bubble" id="completion-bubble" hidden role="status">
+      <div class="completion-title" id="completion-title"></div>
+      <div class="completion-desc" id="completion-desc"></div>
+      <button type="button" class="completion-action" id="completion-action" data-testid="pet-completion-action">开始短休息</button>
+    </div>
+
+    <canvas class="pet-canvas" id="pet-canvas" width="232" height="72" aria-hidden="true"></canvas>
+
+    <div class="drop-guide" id="drop-guide" hidden aria-hidden="true"></div>
+
+    <div class="capsule" id="capsule" role="button" tabindex="0" data-testid="pet-capsule" aria-label="计时胶囊：点击回到番茄钟主窗">
+      <span class="capsule-dot" aria-hidden="true"></span>
+      <span class="capsule-time" id="capsule-time">25:00</span>
+      <span class="capsule-status" id="capsule-status">准备中</span>
+    </div>
+
+    <div class="controls" id="controls" hidden role="toolbar" aria-label="桌面小宠快捷控制">
+      <button type="button" class="control-btn control-primary" id="control-primary" data-testid="pet-control-primary" aria-label="开始专注">开始专注</button>
+      <button type="button" class="control-btn" id="control-feed" data-testid="pet-control-feed" aria-label="投喂">投喂 · 0</button>
+      <button type="button" class="control-btn" id="control-main" data-testid="pet-control-main" aria-label="回到番茄钟主窗">主窗</button>
+    </div>
+  </div>
+</body>
+</html>

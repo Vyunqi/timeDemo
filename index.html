@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="./pet.css" />
   <link rel="stylesheet" href="./bond.css" />
   <link rel="stylesheet" href="./pwa.css" />
+  <link rel="stylesheet" href="./shop.css" />
   <script defer src="./src/timer-core.js"></script>
   <script defer src="./src/storage.js"></script>
   <script defer src="./src/audio.js"></script>
@@ -26,9 +27,12 @@
   <script defer src="./src/bond-core.js"></script>
   <script defer src="./src/bond-storage.js"></script>
   <script defer src="./src/session-storage.js"></script>
+  <script defer src="./src/shop-core.js"></script>
+  <script defer src="./src/shop-storage.js"></script>
   <script defer src="./src/app.js"></script>
   <script defer src="./src/pet-view.js"></script>
   <script defer src="./src/bond-view.js"></script>
+  <script defer src="./src/shop-view.js"></script>
   <script defer src="./src/pwa.js"></script>
 </head>
 <body data-testid="app-root" data-mode="focus" data-status="idle">
@@ -53,6 +57,15 @@
         <h1 class="brand-title">番茄闹钟</h1>
       </div>
       <div class="topbar-actions">
+        <div class="shop-hud-wrap">
+          <button type="button" class="shop-hud-btn" id="shop-open-btn" data-testid="shop-open-btn" aria-label="打开宠物零食商店，当前持有 0 金币" title="打开宠物零食商店">
+            <span class="shop-hud-icon" id="shop-hud-coin-icon" aria-hidden="true"></span>
+            <span class="shop-hud-coins" id="shop-hud-coins" data-testid="shop-hud-coins">0</span>
+            <span class="shop-hud-sep" aria-hidden="true"></span>
+            <span class="shop-hud-label">商店</span>
+          </button>
+          <span class="shop-coin-fly" id="shop-coin-fly" data-testid="shop-coin-fly" aria-hidden="true"></span>
+        </div>
         <button type="button" class="icon-btn" id="sound-toggle-btn" data-testid="sound-toggle-btn" aria-label="关闭提示音（M）" title="关闭提示音（M）" aria-pressed="false">
           <svg class="icon icon-sound-on" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
             <path d="M11 5.5 6.8 9H3.6v6h3.2L11 18.5V5.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
@@ -334,6 +347,33 @@
       </div>
     </section>
   </div>
+
+  <div class="modal-overlay overlay-sheet shop-overlay" id="shop-overlay" data-testid="shop-overlay" hidden>
+    <section class="modal-panel shop-modal" id="shop-modal" data-testid="shop-modal" role="dialog" aria-modal="true" aria-labelledby="shop-title" tabindex="-1">
+      <div class="modal-head shop-modal-head">
+        <div class="shop-modal-title-wrap">
+          <span class="shop-title-icon" id="shop-wallet-title-icon" aria-hidden="true"></span>
+          <h2 class="modal-title shop-modal-title" id="shop-title">宠物零食商店</h2>
+        </div>
+        <button type="button" class="modal-close shop-close-btn" id="shop-close-btn" data-testid="shop-close-btn" aria-label="关闭宠物零食商店" title="关闭宠物零食商店">&times;</button>
+      </div>
+      <div class="shop-wallet-bar">
+        <div class="shop-wallet-top">
+          <span class="shop-wallet-balance">
+            <span class="shop-wallet-coin-icon" id="shop-wallet-coin-icon" aria-hidden="true"></span>
+            <span>当前金币</span>
+            <strong class="shop-wallet-num" id="shop-coin-balance" data-testid="shop-coin-balance">0</strong>
+          </span>
+          <span class="shop-wallet-cap">单品上限 9 份 · 跨日不归零</span>
+        </div>
+        <p class="shop-wallet-hint" id="shop-rule-hint">自然完成专注按时长赚金币 · 1 分钟 = 1 币，满 25 分钟 +5，满 50 分钟 +12</p>
+      </div>
+      <div class="shop-grid" id="shop-grid" data-testid="shop-grid"></div>
+    </section>
+  </div>
+
+  <div class="shop-toast" id="shop-toast" data-testid="shop-toast" role="status" aria-live="polite"></div>
+  <div class="sr-only" id="shop-sr-status" data-testid="shop-sr-status" aria-live="polite" aria-atomic="true"></div>
 
   <div class="toast" id="toast" data-testid="toast" role="status" aria-live="polite"></div>
   <div class="sr-only" id="sr-announcer" data-testid="sr-announcer" aria-live="polite"></div>

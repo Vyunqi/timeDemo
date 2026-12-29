@@ -187,6 +187,153 @@
     }),
   });
 
+  /* 4 Special Treats (10x8, 商店专属，不改变既有 TREATS 4 键与物种映射) */
+  const EXTRA_TREATS = Object.freeze({
+    strawberryDaifuku: Object.freeze({
+      id: 'strawberryDaifuku',
+      name: '草莓奶油大福',
+      shortName: '草莓大福',
+      price: 15,
+      affectionGain: 12,
+      effect: 'doubleHeart',
+      fxLabel: '双倍大爱心',
+      desc: '软糯雪白大福配鲜红草莓，吃完飘出双倍粉红大爱心',
+      crumbColor: '#F4A3A8',
+      palette: Object.freeze({
+        k: '#5A392B',
+        r: '#E2585E',
+        g: '#6CB374',
+        w: '#FFFBF5',
+        h: '#F9D3D8',
+        s: '#F2ABB4',
+      }),
+      grid: Object.freeze([
+        '...kkkk...',
+        '..kgrrgk..',
+        '.kwwrrwwk.',
+        'kwwwwwwwwk',
+        'kwwhwwhwwk',
+        'kwhhhhhhwk',
+        '.kssssssk.',
+        '..kkkkkk..',
+      ]),
+      speeches: Object.freeze({
+        cat: '软糯糯的草莓大福！沾了满嘴奶油也超幸福喵~',
+        dog: '嗷呜一口吞掉草莓奶油大福，甜到尾巴摇成波浪啦！',
+        redPanda: '双手捧着软乎乎的草莓大福啃啃啃，脸颊都变粉啦~',
+        penguin: '咕咚！冰凉软甜的草莓大福，比小银鱼还让人心动！',
+      }),
+    }),
+    honeyStarCookie: Object.freeze({
+      id: 'honeyStarCookie',
+      name: '蜂蜜星光饼干',
+      shortName: '星光饼干',
+      price: 30,
+      affectionGain: 18,
+      effect: 'signature',
+      fxLabel: '触发招牌动作',
+      desc: '香酥蜂蜜星星饼干，吃完立刻耍一次物种专属招牌动作！',
+      crumbColor: '#F5C45A',
+      magic: true,
+      starBurstOnEat: true,
+      palette: Object.freeze({
+        k: '#5A392B',
+        a: '#F5C45A',
+        b: '#FFF0B8',
+        c: '#D89236',
+        h: '#FFFDF6',
+      }),
+      grid: Object.freeze([
+        '....kk....',
+        '...kbbk...',
+        '.kkbaabkk.',
+        'kbbaahabbk',
+        '.kcaahack.',
+        '..kaaaak..',
+        '.kcckkcck.',
+        '.kk....kk.',
+      ]),
+      speeches: Object.freeze({
+        cat: '咔嚓！蜂蜜星光饼干能量满格——看我翻肚皮打滚卖萌喵！',
+        dog: '好香的蜂蜜星星！开心到忍不住原地转圈圈汪！',
+        redPanda: '嚼到星星糖霜啦！高举双爪给你看我的拿手绝活~',
+        penguin: '星光蜂蜜充能完毕！咻——肚皮滑行向你致敬！',
+      }),
+    }),
+    rainbowMacaron: Object.freeze({
+      id: 'rainbowMacaron',
+      name: '彩虹奇迹马卡龙',
+      shortName: '彩虹马卡龙',
+      price: 40,
+      affectionGain: 22,
+      effect: 'rainbowRain',
+      fxLabel: '彩虹星心雨',
+      desc: '三色渐变法式马卡龙，触发满屏彩虹像素星心雨与惊喜台词',
+      crumbColor: '#F49BB8',
+      magic: true,
+      palette: Object.freeze({
+        k: '#5A392B',
+        p: '#F49BB8',
+        l: '#FFD6E5',
+        y: '#FFE68A',
+        m: '#8CD5B8',
+        s: '#92C5EC',
+      }),
+      grid: Object.freeze([
+        '..kkkkkk..',
+        '.kplllppk.',
+        'kppppppppk',
+        'kyymmmmyyk',
+        'kyyyyyyyyk',
+        'kssssssssk',
+        '.kssmmssk.',
+        '..kkkkkk..',
+      ]),
+      surpriseLines: Object.freeze([
+        '哇！咬开彩虹马卡龙的瞬间，书桌上空下起了彩色星心雨！',
+        '神秘口味揭晓——是蜂蜜柠檬撞见薄荷云朵的味道，好运 +100%！',
+        '叮咚！吃到隐藏彩虹夹心，今天的每一轮专注都会顺顺利利！',
+        '彩虹奇迹发动中✨ 连窗边的阳光都变成甜丝丝的马卡龙色啦！',
+      ]),
+    }),
+    royalBento: Object.freeze({
+      id: 'royalBento',
+      name: '黄金豪华便当',
+      shortName: '豪华便当',
+      price: 50,
+      affectionGain: 30,
+      effect: 'goldenFeast',
+      fxLabel: '金色星屑雨',
+      desc: '漆红金边豪华饭团三文鱼便当，好感暴涨 + 金色星屑礼花',
+      crumbColor: '#F6C453',
+      magic: true,
+      palette: Object.freeze({
+        k: '#5A392B',
+        b: '#C94B3B',
+        g: '#F6C453',
+        w: '#FFFBF3',
+        o: '#F08C5B',
+        v: '#6EB573',
+      }),
+      grid: Object.freeze([
+        '.kkkkkkkk.',
+        'kggggggggk',
+        'kbwwwbggbk',
+        'kbwkwbggbk',
+        'kbwwwboobk',
+        'kbvvvboobk',
+        'kbbbbbbbbk',
+        '.kkkkkkkk.',
+      ]),
+      speeches: Object.freeze({
+        cat: '哇塞是金边豪华大餐！三文鱼玉子烧太奢侈了，我永远站你这边喵！',
+        dog: '超级无敌黄金豪华便当！吃饱饱的我有十倍力气陪你冲刺汪！',
+        redPanda: '眼睛都在冒金星啦！这么多好吃的，这是我收过最棒的犒劳~',
+        penguin: '海苔饭团配鲜嫩三文鱼！拍着翅膀为最慷慨的拍档热烈鼓掌！',
+      }),
+    }),
+  });
+
   /* 4 Affection Accessories Pixel Matrices (overlay using getPoseMetrics anchors) */
   const CROWN_GRID = Object.freeze([
     '.k.k.k.',
@@ -1317,16 +1464,48 @@
     return Math.max(0, Math.min(4, Math.floor(value)));
   }
 
-  function spawnParticles(state, x, y, kind, count, rng) {
+  function getTreat(treatId) {
+    if (typeof treatId !== 'string' || !treatId) {
+      return null;
+    }
+    if (Object.prototype.hasOwnProperty.call(TREATS, treatId)) {
+      return TREATS[treatId];
+    }
+    if (Object.prototype.hasOwnProperty.call(EXTRA_TREATS, treatId)) {
+      return EXTRA_TREATS[treatId];
+    }
+    return null;
+  }
+
+  function resolveParticleColor(kind, colors, index, fallbackColor) {
+    if (Array.isArray(colors) && colors.length > 0) {
+      return colors[index % colors.length];
+    }
+    if (kind === 'confetti') {
+      return ['#E25947', '#F6C453', '#6DC497', '#7BAEEB'][index % 4];
+    }
+    if (kind === 'crumb') {
+      return fallbackColor || '#F2B863';
+    }
+    if (kind === 'zzz') {
+      return '#8F7A6E';
+    }
+    if (kind === 'star') {
+      return '#F6C453';
+    }
+    if (kind === 'note') {
+      return '#D96B59';
+    }
+    return '#E86161';
+  }
+
+  function spawnParticles(state, x, y, kind, count, rng, colors) {
     const rand = typeof rng === 'function' ? rng : Math.random;
-    const confetti = ['#E25947', '#F6C453', '#6DC497', '#7BAEEB'];
-    const activeTreatId =
-      state.reaction &&
-      state.reaction.treat &&
-      TREATS[state.reaction.treat.id]
-        ? state.reaction.treat.id
-        : TREAT_BY_SPECIES[state.species];
-    const treat = TREATS[activeTreatId] || TREATS.driedFish;
+    const activeTreat =
+      state.reaction && state.reaction.treat
+        ? getTreat(state.reaction.treat.id)
+        : null;
+    const treat = activeTreat || TREATS[TREAT_BY_SPECIES[state.species]] || TREATS.driedFish;
     for (let i = 0; i < count; i++) {
       state.particles.push({
         x: x + (rand() - 0.5) * 12,
@@ -1335,24 +1514,112 @@
         vy: kind === 'zzz' ? -7 : -14 - rand() * 12,
         life: kind === 'zzz' ? 1.3 : 0.75 + rand() * 0.35,
         kind: kind,
-        color:
-          kind === 'confetti'
-            ? confetti[i % confetti.length]
-            : kind === 'crumb'
-              ? treat.crumbColor
-              : kind === 'zzz'
-                ? '#8F7A6E'
-                : kind === 'star'
-                  ? '#F6C453'
-                  : kind === 'note'
-                    ? '#D96B59'
-                    : kind === 'bigHeart'
-                      ? '#E86161'
-                      : '#E86161',
+        color: resolveParticleColor(kind, colors, i, treat.crumbColor),
       });
     }
     if (state.particles.length > 28) {
       state.particles.splice(0, state.particles.length - 28);
+    }
+  }
+
+  function spawnParticleBursts(state, specs, rng) {
+    if (!state || state.reducedMotion) {
+      return false;
+    }
+    const rand = typeof rng === 'function' ? rng : Math.random;
+    const list = Array.isArray(specs) ? specs : [];
+    let added = 0;
+    for (let s = 0; s < list.length; s++) {
+      const spec = list[s];
+      if (!spec || typeof spec !== 'object') continue;
+      const kind = typeof spec.kind === 'string' ? spec.kind : 'star';
+      const rawCount = typeof spec.count === 'number' && isFinite(spec.count) ? spec.count : 0;
+      const count = Math.max(0, Math.min(20, Math.floor(rawCount)));
+      const colors = Array.isArray(spec.colors) && spec.colors.length > 0 ? spec.colors : null;
+      const spreadX = typeof spec.spreadX === 'number' && isFinite(spec.spreadX) ? spec.spreadX : 26;
+      const vxRange = typeof spec.vx === 'number' && isFinite(spec.vx) ? spec.vx : 24;
+      const spreadY = typeof spec.spreadY === 'number' && isFinite(spec.spreadY) ? spec.spreadY : 6;
+      const baseLife = typeof spec.life === 'number' && isFinite(spec.life) ? spec.life : 0.95;
+      const xRatio =
+        typeof spec.xRatio === 'number' && isFinite(spec.xRatio)
+          ? Math.max(0, Math.min(1, spec.xRatio))
+          : 0.5;
+      const cx = state.stageWidth * xRatio;
+      const cy = typeof spec.y === 'number' && isFinite(spec.y) ? spec.y : PET_GROUND_Y + 1;
+      for (let i = 0; i < count; i++) {
+        state.particles.push({
+          x: cx + (rand() - 0.5) * spreadX,
+          y: cy + (rand() - 0.5) * spreadY,
+          vx: (rand() - 0.5) * vxRange,
+          vy: -(12 + rand() * 18),
+          life: baseLife + rand() * 0.55,
+          kind: kind,
+          color: resolveParticleColor(kind, colors, i, '#F6C453'),
+        });
+        added += 1;
+      }
+    }
+    if (state.particles.length > 28) {
+      state.particles.splice(0, state.particles.length - 28);
+    }
+    return added > 0;
+  }
+
+  function spawnSpecialFxBursts(state, fx, rand) {
+    if (!fx) return;
+    if (fx === 'doubleHeart') {
+      spawnParticleBursts(
+        state,
+        [
+          { kind: 'bigHeart', count: 4, colors: ['#E85A64', '#F48CA0'] },
+          { kind: 'heart', count: 3, colors: ['#F2778A', '#E85A64'] },
+        ],
+        rand
+      );
+      return;
+    }
+    if (fx === 'signature') {
+      spawnParticleBursts(
+        state,
+        [{ kind: 'star', count: 6, colors: ['#F6C453', '#FFF0B8'] }],
+        rand
+      );
+      return;
+    }
+    if (fx === 'rainbowRain') {
+      const rainbow = ['#E85A64', '#F6C453', '#6CB374', '#6CA6DC', '#D87BB8', '#F49BB8'];
+      spawnParticleBursts(
+        state,
+        [
+          { kind: 'star', count: 7, colors: rainbow, spreadX: state.stageWidth * 0.72, vx: 18 },
+          { kind: 'bigHeart', count: 5, colors: rainbow, spreadX: state.stageWidth * 0.65, vx: 14 },
+          { kind: 'confetti', count: 6, colors: rainbow, spreadX: state.stageWidth * 0.75, vx: 22 },
+        ],
+        rand
+      );
+      return;
+    }
+    if (fx === 'goldenFeast') {
+      spawnParticleBursts(
+        state,
+        [
+          {
+            kind: 'star',
+            count: 8,
+            colors: ['#F6C453', '#FFE89A', '#E89B3C'],
+            spreadX: state.stageWidth * 0.7,
+            vx: 20,
+          },
+          {
+            kind: 'confetti',
+            count: 8,
+            colors: ['#D94E3B', '#F6C453', '#6CB374', '#F49BB8'],
+            spreadX: state.stageWidth * 0.7,
+            vx: 24,
+          },
+        ],
+        rand
+      );
     }
   }
 
@@ -1370,9 +1637,20 @@
         ? Math.min(3, Math.floor(p.combo))
         : 1;
     let effectiveType = type;
-    if (type === 'signature' && levelIndex < 2) effectiveType = 'pet';
-    if (type === 'heartPose' && levelIndex < 3) effectiveType = 'pet';
-    if (type === 'parade' && levelIndex < 4) effectiveType = 'celebrate';
+    if (
+      type === 'signature' &&
+      levelIndex < 2 &&
+      p.allowSignaturePreview !== true &&
+      p.allowReactionPreview !== true
+    ) {
+      effectiveType = 'pet';
+    }
+    if (type === 'heartPose' && levelIndex < 3 && p.allowReactionPreview !== true) {
+      effectiveType = 'pet';
+    }
+    if (type === 'parade' && levelIndex < 4 && p.allowReactionPreview !== true) {
+      effectiveType = 'celebrate';
+    }
     const defaultDurations = {
       greet: 900,
       pet: 1100,
@@ -1390,7 +1668,8 @@
 
     let treat = null;
     if (effectiveType === 'eat') {
-      const treatId = p.treatId && TREATS[p.treatId] ? p.treatId : TREAT_BY_SPECIES[state.species];
+      const requestedTreat = typeof p.treatId === 'string' ? getTreat(p.treatId) : null;
+      const treatId = requestedTreat ? p.treatId : TREAT_BY_SPECIES[state.species];
       // Land treat 18-26px away so pet visibly scurries over and finishes within 1600ms!
       const goRight = state.x < (state.minX + state.maxX) * 0.52;
       const landX = Math.max(
@@ -1456,6 +1735,22 @@
         if (levelIndex >= 3) {
           spawnParticles(state, state.x + 12, PET_GROUND_Y + 1, 'star', 4, rand);
         }
+      } else if (effectiveType === 'eat' && treat && treat.starBurstOnEat === true) {
+        spawnParticles(
+          state,
+          state.x + 12,
+          PET_GROUND_Y + 2,
+          'star',
+          4,
+          rand,
+          ['#F6C453', '#FFF0B8']
+        );
+      }
+      if (typeof p.fx === 'string' && p.fx) {
+        spawnSpecialFxBursts(state, p.fx, rand);
+      }
+      if (Array.isArray(p.particleBursts)) {
+        spawnParticleBursts(state, p.particleBursts, rand);
       }
     }
     return state;
@@ -1862,6 +2157,8 @@
     TREAT_BY_SPECIES: TREAT_BY_SPECIES,
     PALETTES: PALETTES,
     TREATS: TREATS,
+    EXTRA_TREATS: EXTRA_TREATS,
+    getTreat: getTreat,
     CROWN_GRID: CROWN_GRID,
     SPECIES_SIGNATURE_META: SPECIES_SIGNATURE_META,
     DESK_THEMES: DESK_THEMES,
@@ -1878,6 +2175,7 @@
     buildMiniPixelSvg: buildMiniPixelSvg,
     createPixelStageState: createPixelStageState,
     resizePixelStage: resizePixelStage,
+    spawnParticleBursts: spawnParticleBursts,
     triggerPixelReaction: triggerPixelReaction,
     commandWalkTo: commandWalkTo,
     stepPixelStage: stepPixelStage,

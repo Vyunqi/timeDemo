@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "timedemo-desktop-capability",
+  "description": "timeDemo 桌面桌宠主窗与桌宠窗最小权限集",
+  "windows": ["main", "pet"],
+  "permissions": ["core:default"]
+}

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "timeDemo",
+  "version": "0.1.0",
+  "identifier": "com.vyunqi.timedemo.desktop",
+  "build": {
+    "frontendDist": "../.dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "timeDemo",
+    "shortDescription": "timeDemo 奶油像素无边框透明桌面桌宠",
+    "longDescription": "timeDemo 奶油像素无边框透明桌面桌宠（Tauri v2，复用 Windows WebView2）",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese"],
+        "displayLanguageSelector": false
+      }
+    }
+  }
+}

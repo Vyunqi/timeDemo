@@ -1,0 +1,24 @@
+[package]
+name = "timedemo-desktop"
+version = "0.1.0"
+description = "timeDemo 奶油像素无边框透明桌面桌宠（Tauri v2）"
+authors = ["timeDemo"]
+edition = "2021"
+rust-version = "1.77.2"
+
+[build-dependencies]
+tauri-build = { version = "=2.6.1", features = [] }
+
+[dependencies]
+tauri = { version = "=2.11.1", features = ["tray-icon"] }
+tauri-plugin-single-instance = "=2.4.2"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+tokio = { version = "1.52.3", features = ["time"] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

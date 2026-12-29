@@ -9,10 +9,15 @@
   <title>番茄闹钟</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%3E%3Ccircle%20cx='12'%20cy='13.5'%20r='8'%20fill='%23D94E3B'/%3E%3Cpath%20d='M12%207c0-2%201-3.5%203-4.3M12%207c-.5-1.5-1.5-2.5-3-3'%20stroke='%235C9A62'%20stroke-width='1.8'%20stroke-linecap='round'%20fill='none'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./pet.css" />
   <script defer src="./src/timer-core.js"></script>
   <script defer src="./src/storage.js"></script>
   <script defer src="./src/audio.js"></script>
+  <script defer src="./src/pet-core.js"></script>
+  <script defer src="./src/pet-storage.js"></script>
+  <script defer src="./src/pet-pixels.js"></script>
   <script defer src="./src/app.js"></script>
+  <script defer src="./src/pet-view.js"></script>
 </head>
 <body data-testid="app-root" data-mode="focus" data-status="idle">
   <div class="app-shell">
@@ -61,6 +66,10 @@
         <button type="button" class="mode-tab" role="tab" id="tab-shortBreak" data-testid="mode-shortBreak" data-mode-target="shortBreak" aria-selected="false" aria-controls="timer-panel">短休息</button>
         <button type="button" class="mode-tab" role="tab" id="tab-longBreak" data-testid="mode-longBreak" data-mode-target="longBreak" aria-selected="false" aria-controls="timer-panel">长休息</button>
       </div>
+
+      <section class="pet-companion-zone" id="pet-companion-zone" data-testid="pet-companion-zone" aria-label="陪伴宠物">
+        <div class="pet-stage" id="pet-stage" data-testid="pet-stage"></div>
+      </section>
 
       <div class="timer-stage" id="timer-panel" role="tabpanel" aria-labelledby="tab-focus">
         <div class="ring-wrap">
@@ -189,6 +198,12 @@
               </div>
             </div>
           </div>
+        </fieldset>
+
+        <fieldset class="form-group pet-settings-group" id="pet-settings-group" data-testid="pet-settings-group">
+          <legend class="group-title">陪伴宠物</legend>
+          <div class="pet-settings-grid" id="pet-settings-grid" role="radiogroup" aria-label="选择陪伴宠物"></div>
+          <p class="setting-hint">切换后立即生效，每只宠物都有专属动作与小零食</p>
         </fieldset>
 
         <div class="modal-actions">

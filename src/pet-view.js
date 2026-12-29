@@ -1,0 +1,1467 @@
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) {
+    module.exports = api;
+  }
+  if (root) {
+    root.PomodoroPetView = api;
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  const Core = (function () {
+    if (typeof globalThis !== 'undefined' && globalThis.PomodoroPetCore) {
+      return globalThis.PomodoroPetCore;
+    }
+    if (typeof require === 'function') {
+      try {
+        return require('./pet-core.js');
+      } catch (error) {
+        return null;
+      }
+    }
+    return null;
+  })();
+
+  const PetStorage = (function () {
+    if (typeof globalThis !== 'undefined' && globalThis.PomodoroPetStorage) {
+      return globalThis.PomodoroPetStorage;
+    }
+    if (typeof require === 'function') {
+      try {
+        return require('./pet-storage.js');
+      } catch (error) {
+        return null;
+      }
+    }
+    return null;
+  })();
+
+  const Pixels = (function () {
+    if (typeof globalThis !== 'undefined' && globalThis.PomodoroPetPixels) {
+      return globalThis.PomodoroPetPixels;
+    }
+    if (typeof require === 'function') {
+      try {
+        return require('./pet-pixels.js');
+      } catch (error) {
+        return null;
+      }
+    }
+    return null;
+  })();
+
+  /* ======================================================================
+     像素头像 / 精灵渲染辅助（纯内联像素 SVG + 整数倍 Canvas）
+     ====================================================================== */
+
+  function buildMiniHeadMarkup(speciesId) {
+    const id = Core && Core.isValidSpecies(speciesId) ? speciesId : Core ? Core.DEFAULT_SPECIES_ID : 'cat';
+    if (Pixels && typeof Pixels.buildMiniPixelSvg === 'function') {
+      return Pixels.buildMiniPixelSvg(id, 'pet-mini-svg');
+    }
+    return (
+      '<svg class="pet-mini-svg" viewBox="0 0 18 18" shape-rendering="crispEdges" aria-hidden="true" focusable="false"></svg>'
+    );
+  }
+
+  /* ======================================================================
+     无 DOM 环境（Node 冒烟 / 单测）：提供与旧版一致的只读安全实现
+     ====================================================================== */
+
+  if (!Core || typeof document === 'undefined') {
+    const fallbackModifiers = Core
+      ? Core.normalizeModifiers(null)
+      : {
+          tier: 0,
+          accessories: [],
+          actionBoost: 1,
+          aura: 'none',
+          levelIndex: null,
+        };
+    return {
+      getSpecies: function () {
+        return Core ? Core.DEFAULT_SPECIES_ID : 'cat';
+      },
+      setSpecies: function () {
+        return false;
+      },
+      triggerReaction: function () {
+        return false;
+      },
+      say: function () {
+        return false;
+      },
+      setModifiers: function (modifiers) {
+        return Core ? Core.normalizeModifiers(modifiers) : fallbackModifiers;
+      },
+      getModifiers: function () {
+        return {
+          tier: fallbackModifiers.tier,
+          accessories: fallbackModifiers.accessories.slice(),
+          actionBoost: fallbackModifiers.actionBoost,
+          aura: fallbackModifiers.aura,
+          levelIndex: fallbackModifiers.levelIndex,
+        };
+      },
+      getActiveReaction: function () {
+        return null;
+      },
+      getAmbientAction: function () {
+        return 'idle';
+      },
+    };
+  }
+
+  /* ======================================================================
+     运行时状态与 DOM 绑定
+     ====================================================================== */
+
+  let initialized = false;
+  let storage = null;
+  let zoneEl = null;
+  let stageEl = null;
+  let pickerEl = null;
+  let settingsGridEl = null;
+  let avatarBtn = null;
+  let canvasEl = null;
+  let canvasCtx = null;
+  let switcherTrigger = null;
+  let switcherName = null;
+  let ambientLabelEl = null;
+  let bubbleEl = null;
+  let pickerOptions = [];
+  let settingsOptions = [];
+
+  let currentSpecies = Core.DEFAULT_SPECIES_ID;
+  let currentModifiers = Core.normalizeModifiers(null);
+  let activeReaction = null;
+  let currentSpeech = null;
+  let lastBodyState = null;
+  let pickerOpen = false;
+  let lineCounters = {};
+  let bodyObserver = null;
+
+  /* 像素舞台运行态 */
+  let stageState = null;
+  let logicalWidth = 120;
+  let stageOffset = 0;
+  let pixelScale = 2;
+  let needsResize = true;
+  let rafId = null;
+  let lastTs = null;
+  let reducedMotion = false;
+  let reducedMotionQuery = null;
+  let resizeObserver = null;
+  const frameCache = new Map();
+
+  const HEART_GRID = Object.freeze(['.x.x.', 'xxxxx', '.xxx.', '..x..']);
+  const ZZZ_GRID = Object.freeze(['xxx', '.x.', 'xxx']);
+  const MAX_FRAME_CACHE = 128;
+
+  function resolveStorage() {
+    try {
+      return window.localStorage;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function isActivationKey(event) {
+    if (!event) return false;
+    if (event.ctrlKey || event.metaKey || event.altKey) return false;
+    const key = event.key;
+    return key === ' ' || key === 'Spacebar' || key === 'Enter' || event.code === 'Space';
+  }
+
+  function pickNextLine(speciesId, scene) {
+    const key = speciesId + '|' + scene;
+    const index = lineCounters[key] || 0;
+    lineCounters[key] = index + 1;
+    return Core.pickLine(speciesId, scene, index);
+  }
+
+  function readBodyMode() {
+    return (document.body && document.body.dataset && document.body.dataset.mode) || 'focus';
+  }
+
+  function readBodyStatus() {
+    return (document.body && document.body.dataset && document.body.dataset.status) || 'idle';
+  }
+
+  function readBodyState() {
+    return Core.deriveAmbient(readBodyMode(), readBodyStatus());
+  }
+
+  /* ======================================================================
+     Canvas 像素书桌渲染（整数倍放大 + 1:1 清晰像素）
+     ====================================================================== */
+
+  function syncStageEnvironment() {
+    if (!stageState || !Pixels) return;
+    const mode = readBodyMode();
+    const state = readBodyState();
+    stageState.mode = Pixels.DESK_THEMES[mode] ? mode : 'focus';
+    stageState.ambientAction = state.action;
+  }
+
+  function syncStageModifiers(mods) {
+    if (!stageState || !Pixels) return;
+    const safe = Core.normalizeModifiers(mods);
+    stageState.modifiers = {
+      tier: safe.tier,
+      accessories: safe.accessories.slice(),
+      aura: safe.aura,
+      actionBoost: safe.actionBoost,
+    };
+  }
+
+  function syncStageSpecies() {
+    if (!stageState || !Pixels) return;
+    stageState.species = Pixels.PALETTES[currentSpecies] ? currentSpecies : 'cat';
+  }
+
+  function markNeedsResize() {
+    needsResize = true;
+  }
+
+  function measureCanvas() {
+    if (!canvasEl || !Pixels) return;
+    const rect = canvasEl.getBoundingClientRect();
+    let cssW = rect.width;
+    let cssH = rect.height;
+    if (!cssW || !cssH) {
+      cssW = stageEl && stageEl.clientWidth ? stageEl.clientWidth : 280;
+      cssH = 72;
+    }
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    const scale = Math.max(2, Math.round((cssH * dpr) / Pixels.STAGE_LOGICAL_HEIGHT));
+    const renderWidth = Math.max(
+      88,
+      Math.min(320, Math.round((cssW / cssH) * Pixels.STAGE_LOGICAL_HEIGHT))
+    );
+    const stateWidth = Math.max(88, Math.min(180, renderWidth));
+    const targetW = renderWidth * scale;
+    const targetH = Pixels.STAGE_LOGICAL_HEIGHT * scale;
+    if (canvasEl.width !== targetW) canvasEl.width = targetW;
+    if (canvasEl.height !== targetH) canvasEl.height = targetH;
+    pixelScale = scale;
+    logicalWidth = renderWidth;
+    stageOffset = Math.floor((renderWidth - stateWidth) / 2);
+    if (canvasCtx) canvasCtx.imageSmoothingEnabled = false;
+    if (stageState) Pixels.resizePixelStage(stageState, stateWidth);
+    needsResize = false;
+  }
+
+  function getFrameCanvas(species, pose, flip) {
+    const key = species + '|' + pose + '|' + (flip ? '1' : '0');
+    const cached = frameCache.get(key);
+    if (cached) return cached;
+    if (frameCache.size >= MAX_FRAME_CACHE) {
+      frameCache.clear();
+    }
+    const off = document.createElement('canvas');
+    off.width = Pixels.SPRITE_SIZE;
+    off.height = Pixels.SPRITE_SIZE;
+    const g = off.getContext('2d');
+    const frame =
+      (Pixels.FRAMES[species] && Pixels.FRAMES[species][pose]) || Pixels.FRAMES.cat.stand;
+    const pal = Pixels.PALETTES[species] || Pixels.PALETTES.cat;
+    if (g) {
+      for (let y = 0; y < Pixels.SPRITE_SIZE; y++) {
+        const row = frame[y];
+        for (let x = 0; x < Pixels.SPRITE_SIZE; x++) {
+          const ch = row[x];
+          if (ch === '.') continue;
+          const color = pal[ch];
+          if (!color) continue;
+          g.fillStyle = color;
+          g.fillRect(flip ? Pixels.SPRITE_SIZE - 1 - x : x, y, 1, 1);
+        }
+      }
+    }
+    frameCache.set(key, off);
+    return off;
+  }
+
+  function drawPixelGrid(ctx, grid, x, y, palette) {
+    for (let row = 0; row < grid.length; row++) {
+      const line = grid[row];
+      for (let col = 0; col < line.length; col++) {
+        const ch = line[col];
+        if (ch === '.' || !palette[ch]) continue;
+        ctx.fillStyle = palette[ch];
+        ctx.fillRect(x + col, y + row, 1, 1);
+      }
+    }
+  }
+
+  function drawGlyph(ctx, grid, x, y, color) {
+    ctx.fillStyle = color;
+    for (let row = 0; row < grid.length; row++) {
+      const line = grid[row];
+      for (let col = 0; col < line.length; col++) {
+        if (line[col] !== '.') {
+          ctx.fillRect(x + col, y + row, 1, 1);
+        }
+      }
+    }
+  }
+
+  function drawSparkle(ctx, x, y, pal) {
+    ctx.fillStyle = pal.g || '#F6C453';
+    ctx.fillRect(x + 1, y, 1, 1);
+    ctx.fillRect(x, y + 1, 1, 1);
+    ctx.fillRect(x + 2, y + 1, 1, 1);
+    ctx.fillRect(x + 1, y + 2, 1, 1);
+    ctx.fillStyle = pal.r || '#FFF3B8';
+    ctx.fillRect(x + 1, y + 1, 1, 1);
+  }
+
+  function drawDeskDecor(ctx, width, theme, state, offset) {
+    /* 左侧迷你盆栽 */
+    ctx.fillStyle = theme.leaf;
+    ctx.fillRect(6, 19, 2, 1);
+    ctx.fillRect(4, 21, 2, 1);
+    ctx.fillRect(8, 21, 2, 1);
+    ctx.fillRect(5, 20, 1, 2);
+    ctx.fillRect(7, 19, 1, 3);
+    ctx.fillRect(9, 20, 1, 2);
+    ctx.fillStyle = theme.pot;
+    ctx.fillRect(5, 24, 4, 4);
+    ctx.fillStyle = theme.potRim;
+    ctx.fillRect(4, 23, 6, 1);
+
+    /* 右侧迷你书堆 */
+    const bx = width - 17;
+    ctx.fillStyle = theme.book2;
+    ctx.fillRect(bx + 2, 22, 8, 3);
+    ctx.fillStyle = theme.page;
+    ctx.fillRect(bx + 3, 23, 6, 1);
+    ctx.fillStyle = theme.book1;
+    ctx.fillRect(bx, 25, 12, 2);
+    ctx.fillStyle = theme.page;
+    ctx.fillRect(bx + 1, 25, 10, 1);
+    ctx.fillStyle = theme.edge;
+    ctx.fillRect(bx, 27, 12, 1);
+
+    /* 专注态专属像素小书（企鹅戴耳机，无需桌面书） */
+    if (state.ambientAction === 'focus' && state.species !== 'penguin') {
+      const studyX = Math.round(state.stageWidth * 0.36);
+      const bookX = Math.min(width - 15, studyX + offset + 22);
+      ctx.fillStyle = theme.page;
+      ctx.fillRect(bookX + 1, 24, 5, 1);
+      ctx.fillRect(bookX + 8, 24, 5, 1);
+      ctx.fillRect(bookX, 25, 6, 2);
+      ctx.fillRect(bookX + 8, 25, 6, 2);
+      ctx.fillStyle = theme.book1;
+      ctx.fillRect(bookX + 6, 24, 2, 4);
+      ctx.fillStyle = theme.book2;
+      ctx.fillRect(bookX, 27, 14, 1);
+    }
+  }
+
+  function drawShadow(ctx, state) {
+    const jumping = state.y < Pixels.PET_GROUND_Y - 1;
+    const width = jumping ? 10 : 14;
+    const x = Math.round(state.x) + stageOffset + (jumping ? 7 : 5);
+    ctx.fillStyle = 'rgba(90, 57, 43, 0.16)';
+    ctx.fillRect(x, 29, width, 2);
+  }
+
+  function drawPetAndAccessories(ctx, state) {
+    const species = Pixels.PALETTES[state.species] ? state.species : 'cat';
+    const pose = Pixels.FRAMES[species] && Pixels.FRAMES[species][state.pose] ? state.pose : 'stand';
+    const ox = Math.round(state.x) + stageOffset;
+    const oy = Math.round(state.y);
+    const frame = getFrameCanvas(species, pose, state.facing < 0);
+    ctx.drawImage(frame, ox, oy, Pixels.SPRITE_SIZE, Pixels.SPRITE_SIZE);
+
+    const anchor = Pixels.ANCHORS[species][pose];
+    const pal = Pixels.PALETTES[species];
+    const mods = state.modifiers || {};
+    const accessories = Array.isArray(mods.accessories) ? mods.accessories : [];
+    const hasAccessory = function (id) {
+      return accessories.indexOf(id) !== -1;
+    };
+    const sleeping = anchor.isSleep;
+
+    if (hasAccessory('collar') && !sleeping) {
+      const y = oy + anchor.neckY;
+      ctx.fillStyle = pal.k;
+      ctx.fillRect(ox + 7, y, 1, 1);
+      ctx.fillRect(ox + 16, y, 1, 1);
+      ctx.fillStyle = pal.c;
+      ctx.fillRect(ox + 8, y, 8, 1);
+    }
+
+    if (hasAccessory('charm') && !sleeping) {
+      const y = oy + anchor.charmY;
+      ctx.fillStyle = pal.k;
+      ctx.fillRect(ox + 10, y, 1, 2);
+      ctx.fillRect(ox + 13, y, 1, 2);
+      ctx.fillStyle = pal.g;
+      ctx.fillRect(ox + 11, y, 2, 2);
+      ctx.fillStyle = pal.r;
+      ctx.fillRect(ox + 11, y, 1, 1);
+    }
+
+    if (hasAccessory('sparkle')) {
+      const tw = Math.floor(state.time * 3) % 2;
+      drawSparkle(ctx, ox + 1, oy + 4 + tw, pal);
+      drawSparkle(ctx, ox + 22, oy + 3 - tw, pal);
+      if (mods.aura === 'glow' || mods.aura === 'radiant') {
+        const crownTop = Math.max(0, oy + anchor.headY - 5 + tw);
+        drawSparkle(ctx, ox + 11, crownTop, { g: '#F7B6C2', r: '#FFE3EA' });
+      }
+    }
+
+    if (hasAccessory('crown')) {
+      drawPixelGrid(
+        ctx,
+        Pixels.CROWN_GRID,
+        ox + anchor.crownX,
+        Math.max(0, oy + anchor.crownY),
+        pal
+      );
+    }
+  }
+
+  function drawTreatLayer(ctx, state) {
+    const rx = state.reaction;
+    if (!rx || rx.type !== 'eat' || !rx.treat || rx.treat.bites <= 0) return;
+    const treat = Pixels.TREATS[rx.treat.id];
+    if (!treat) return;
+    drawPixelGrid(
+      ctx,
+      treat.grid,
+      Math.round(rx.treat.x) + stageOffset,
+      Math.round(rx.treat.y),
+      treat.palette
+    );
+  }
+
+  function drawParticleLayer(ctx, state) {
+    if (state.pose === 'sleep1' || state.pose === 'sleep2') {
+      const ox = Math.round(state.x) + stageOffset;
+      const oy = Math.round(state.y);
+      ctx.globalAlpha = 0.85;
+      drawGlyph(ctx, ZZZ_GRID, ox + 15, oy + 4, '#8F7A6E');
+      drawGlyph(ctx, ZZZ_GRID, ox + 18, oy + 1, '#8F7A6E');
+      drawGlyph(ctx, ZZZ_GRID, ox + 21, Math.max(0, oy - 2), '#8F7A6E');
+      ctx.globalAlpha = 1;
+    }
+
+    const particles = state.particles;
+    if (!particles || particles.length === 0) return;
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      const alpha = Math.max(0, Math.min(1, p.life / 0.35));
+      if (alpha <= 0) continue;
+      ctx.globalAlpha = alpha;
+      const px = Math.round(p.x) + stageOffset;
+      const py = Math.round(p.y);
+      if (p.kind === 'heart') {
+        drawGlyph(ctx, HEART_GRID, px - 2, py - 2, p.color || '#E86161');
+      } else if (p.kind === 'zzz') {
+        drawGlyph(ctx, ZZZ_GRID, px, py, p.color || '#8F7A6E');
+      } else {
+        ctx.fillStyle = p.color || '#F6C453';
+        ctx.fillRect(px, py, 2, 2);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function renderStage() {
+    if (!canvasEl || !canvasCtx || !stageState || !Pixels) return;
+    if (!canvasEl.width || !canvasEl.height || needsResize) {
+      measureCanvas();
+    }
+    const ctx = canvasCtx;
+    const width = logicalWidth;
+    const theme = Pixels.DESK_THEMES[stageState.mode] || Pixels.DESK_THEMES.focus;
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+    ctx.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.globalAlpha = 1;
+
+    /* 1. 墙面与柔和窗光 */
+    ctx.fillStyle = theme.wall;
+    ctx.fillRect(0, 0, width, 28);
+    ctx.fillStyle = theme.win;
+    ctx.fillRect(10, 3, 20, 14);
+    ctx.fillStyle = theme.mullion;
+    ctx.fillRect(10, 3, 20, 1);
+    ctx.fillRect(10, 16, 20, 1);
+    ctx.fillRect(10, 3, 1, 14);
+    ctx.fillRect(29, 3, 1, 14);
+    ctx.fillRect(19, 3, 2, 14);
+    ctx.fillRect(10, 9, 20, 1);
+    ctx.fillStyle = theme.lampGlow;
+    ctx.fillRect(32, 6, 12, 10);
+
+    /* 2. 桌沿 / 草坪底面 */
+    ctx.fillStyle = theme.desk;
+    ctx.fillRect(0, 28, width, 8);
+    ctx.fillStyle = theme.edge;
+    ctx.fillRect(0, 28, width, 1);
+    ctx.fillStyle = theme.shine;
+    ctx.fillRect(0, 29, width, 1);
+
+    /* 3-4. 固定小摆件与专注小书 */
+    drawDeskDecor(ctx, width, theme, stageState, stageOffset);
+
+    /* 5. 接地投影 */
+    drawShadow(ctx, stageState);
+
+    /* 6. 精灵本体 + 4 档好感配饰 */
+    drawPetAndAccessories(ctx, stageState);
+
+    /* 7. 零食层 */
+    drawTreatLayer(ctx, stageState);
+
+    /* 8. 粒子层 */
+    drawParticleLayer(ctx, stageState);
+
+    ctx.globalAlpha = 1;
+  }
+
+  /* ======================================================================
+     rAF 循环 / 省电 / reduced-motion
+     ====================================================================== */
+
+  function isDocumentHidden() {
+    return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+  }
+
+  function shouldAnimate() {
+    return initialized && !reducedMotion && !isDocumentHidden();
+  }
+
+  function stopLoop() {
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    lastTs = null;
+  }
+
+  function onFrame(timestamp) {
+    rafId = null;
+    if (!shouldAnimate()) return;
+    if (lastTs === null) lastTs = timestamp;
+    let dt = timestamp - lastTs;
+    lastTs = timestamp;
+    if (!isFinite(dt) || dt < 0) dt = 16;
+    if (dt > 200) dt = 200;
+    if (stageState && Pixels) {
+      /* 拆分补帧：stepPixelStage 单步上限 50ms，低帧率下仍按真实时间推进 */
+      let remaining = dt;
+      while (remaining > 0.001) {
+        const slice = Math.min(50, remaining);
+        Pixels.stepPixelStage(stageState, slice);
+        remaining -= slice;
+      }
+    }
+    renderStage();
+    rafId = window.requestAnimationFrame(onFrame);
+  }
+
+  function startLoop() {
+    if (rafId !== null || !shouldAnimate()) return;
+    lastTs = null;
+    rafId = window.requestAnimationFrame(onFrame);
+  }
+
+  function requestRender() {
+    if (!initialized || !stageState || !Pixels) return;
+    if (reducedMotion || isDocumentHidden()) {
+      Pixels.stepPixelStage(stageState, 1);
+      if (!isDocumentHidden()) renderStage();
+      return;
+    }
+    if (rafId === null) startLoop();
+  }
+
+  function applyReducedMotion() {
+    reducedMotion = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
+    if (stageState) {
+      stageState.reducedMotion = reducedMotion;
+    }
+    if (reducedMotion) {
+      stopLoop();
+      if (stageState && Pixels) Pixels.stepPixelStage(stageState, 1);
+      renderStage();
+    } else {
+      lastTs = null;
+      startLoop();
+    }
+  }
+
+  function handleVisibilityChange() {
+    if (!initialized) return;
+    if (isDocumentHidden()) {
+      stopLoop();
+    } else {
+      lastTs = null;
+      if (reducedMotion) {
+        requestRender();
+      } else {
+        startLoop();
+      }
+    }
+  }
+
+  function setupReducedMotion() {
+    if (typeof window.matchMedia !== 'function') {
+      reducedMotion = false;
+      return;
+    }
+    reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    reducedMotion = Boolean(reducedMotionQuery.matches);
+    const handler = function () {
+      applyReducedMotion();
+    };
+    if (typeof reducedMotionQuery.addEventListener === 'function') {
+      reducedMotionQuery.addEventListener('change', handler);
+    } else if (typeof reducedMotionQuery.addListener === 'function') {
+      reducedMotionQuery.addListener(handler);
+    }
+  }
+
+  function setupResizeHandling() {
+    window.addEventListener('resize', function () {
+      markNeedsResize();
+      if (reducedMotion) requestRender();
+    });
+    if (typeof window.ResizeObserver === 'function' && canvasEl) {
+      resizeObserver = new window.ResizeObserver(function () {
+        if (!needsResize) markNeedsResize();
+        if (reducedMotion) requestRender();
+      });
+      resizeObserver.observe(canvasEl);
+    }
+  }
+
+  /* ======================================================================
+     舞台信息与修饰符渲染
+     ====================================================================== */
+
+  function removeActionClasses() {
+    if (!avatarBtn) return;
+    Core.ACTION_TYPES.forEach(function (action) {
+      avatarBtn.classList.remove('pet-action-' + action);
+    });
+  }
+
+  function applyAmbientActionClass(action) {
+    if (!avatarBtn) return;
+    removeActionClasses();
+    const safeAction = Core.AMBIENT_ACTIONS.indexOf(action) !== -1 ? action : 'idle';
+    avatarBtn.classList.add('pet-action-' + safeAction);
+    avatarBtn.dataset.action = safeAction;
+    avatarBtn.removeAttribute('data-reaction');
+  }
+
+  function renderModifiers(mods) {
+    if (!avatarBtn) return;
+    const safe = mods || currentModifiers;
+    avatarBtn.dataset.tier = String(safe.tier);
+    avatarBtn.dataset.aura = safe.aura;
+    avatarBtn.dataset.accessories = safe.accessories.join(' ');
+    if (safe.levelIndex === null || typeof safe.levelIndex === 'undefined') {
+      avatarBtn.removeAttribute('data-level-index');
+    } else {
+      avatarBtn.dataset.levelIndex = String(safe.levelIndex);
+    }
+    avatarBtn.style.setProperty('--pet-boost', String(safe.actionBoost));
+    avatarBtn.style.setProperty('--pet-jump', (8 * safe.actionBoost).toFixed(2) + 'px');
+    avatarBtn.style.setProperty('--pet-hop', (5 * safe.actionBoost).toFixed(2) + 'px');
+    avatarBtn.style.setProperty('--pet-lift', (3 * safe.actionBoost).toFixed(2) + 'px');
+    syncStageModifiers(safe);
+    requestRender();
+  }
+
+  function updateSpeciesUI() {
+    if (!avatarBtn) return;
+    const species = Core.getSpecies(currentSpecies) || Core.getSpecies(Core.DEFAULT_SPECIES_ID);
+    avatarBtn.dataset.species = species.id;
+    avatarBtn.dataset.treatName = species.treatName;
+    avatarBtn.setAttribute('aria-label', species.name + '，点击抚摸');
+    avatarBtn.title = '点击抚摸' + species.name;
+    Core.SPECIES_IDS.forEach(function (id) {
+      avatarBtn.classList.toggle('pet-species-' + id, id === species.id);
+    });
+    if (switcherName) {
+      switcherName.textContent = species.name;
+    }
+    if (switcherTrigger) {
+      switcherTrigger.setAttribute('aria-label', '切换陪伴宠物：' + species.name);
+    }
+    pickerOptions.forEach(function (btn) {
+      const selected = btn.dataset.species === species.id;
+      btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+      btn.tabIndex = selected ? 0 : -1;
+    });
+    settingsOptions.forEach(function (btn) {
+      const selected = btn.dataset.species === species.id;
+      btn.setAttribute('aria-checked', selected ? 'true' : 'false');
+    });
+  }
+
+  function buildStageMarkup() {
+    stageEl.innerHTML =
+      '<div class="pet-stage-header">' +
+      '<button type="button" class="pet-switcher-trigger" id="pet-switcher-trigger" data-testid="pet-switcher-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="pet-picker-bar" aria-label="切换陪伴宠物">' +
+      '<span class="pet-switcher-name" id="pet-switcher-name"></span>' +
+      '<span class="pet-switcher-caret" aria-hidden="true">▾</span>' +
+      '</button>' +
+      '<p class="pet-bubble is-empty" id="pet-bubble" data-testid="pet-bubble" role="status" aria-live="polite" aria-atomic="true"></p>' +
+      '<span class="pet-ambient-label" id="pet-ambient-label"></span>' +
+      '</div>' +
+      '<button type="button" class="pet-avatar-btn pet-desk-btn" id="pet-avatar-btn" data-testid="pet-avatar-btn" aria-label="" title="">' +
+      '<canvas class="pet-pixel-canvas" id="pet-pixel-canvas" aria-hidden="true"></canvas>' +
+      '</button>';
+    avatarBtn = document.getElementById('pet-avatar-btn');
+    canvasEl = document.getElementById('pet-pixel-canvas');
+    canvasCtx = canvasEl && typeof canvasEl.getContext === 'function' ? canvasEl.getContext('2d') : null;
+    switcherTrigger = document.getElementById('pet-switcher-trigger');
+    switcherName = document.getElementById('pet-switcher-name');
+    ambientLabelEl = document.getElementById('pet-ambient-label');
+    bubbleEl = document.getElementById('pet-bubble');
+  }
+
+  function buildPickerMarkup() {
+    pickerEl = document.createElement('div');
+    pickerEl.className = 'pet-picker-bar';
+    pickerEl.id = 'pet-picker-bar';
+    pickerEl.setAttribute('data-testid', 'pet-picker-bar');
+    pickerEl.setAttribute('role', 'listbox');
+    pickerEl.setAttribute('aria-label', '选择陪伴宠物');
+    pickerEl.hidden = true;
+    pickerEl.innerHTML = Core.SPECIES.map(function (species) {
+      return (
+        '<button type="button" class="pet-picker-option" id="pet-option-' +
+        species.id +
+        '" data-testid="pet-option-' +
+        species.id +
+        '" role="option" data-species="' +
+        species.id +
+        '" aria-selected="false" tabindex="-1" aria-label="' +
+        species.name +
+        '">' +
+        '<span class="pet-mini" aria-hidden="true">' +
+        buildMiniHeadMarkup(species.id) +
+        '</span>' +
+        '<span class="pet-picker-name">' +
+        species.name +
+        '</span>' +
+        '</button>'
+      );
+    }).join('');
+    const host = zoneEl || stageEl;
+    host.appendChild(pickerEl);
+    pickerOptions = Array.prototype.slice.call(pickerEl.querySelectorAll('.pet-picker-option'));
+  }
+
+  function buildSettingsMarkup() {
+    if (!settingsGridEl) return;
+    settingsGridEl.innerHTML = Core.SPECIES.map(function (species) {
+      return (
+        '<button type="button" class="pet-setting-option" id="settings-pet-' +
+        species.id +
+        '" data-testid="settings-pet-' +
+        species.id +
+        '" role="radio" aria-checked="false" data-species="' +
+        species.id +
+        '" aria-label="' +
+        species.name +
+        '，专属零食' +
+        species.treatName +
+        '">' +
+        '<span class="pet-setting-mini" aria-hidden="true">' +
+        buildMiniHeadMarkup(species.id) +
+        '</span>' +
+        '<span class="pet-setting-name">' +
+        species.name +
+        '</span>' +
+        '<span class="pet-setting-treat">' +
+        species.treatName +
+        '</span>' +
+        '</button>'
+      );
+    }).join('');
+    settingsOptions = Array.prototype.slice.call(settingsGridEl.querySelectorAll('.pet-setting-option'));
+  }
+
+  function clearSpeech() {
+    if (currentSpeech && currentSpeech.timer) {
+      window.clearTimeout(currentSpeech.timer);
+    }
+    currentSpeech = null;
+    if (bubbleEl) {
+      bubbleEl.textContent = '';
+      bubbleEl.classList.remove('is-visible');
+      bubbleEl.classList.add('is-empty');
+    }
+  }
+
+  function say(text, opts) {
+    if (!initialized || !bubbleEl) return false;
+    if (text === null || typeof text === 'undefined') return false;
+    const content = String(text).trim();
+    if (!content) return false;
+    const options = opts && typeof opts === 'object' ? opts : {};
+    const priority = options.priority === 'high' ? 'high' : 'normal';
+    if (currentSpeech && currentSpeech.priority === 'high' && priority !== 'high') {
+      return false;
+    }
+    let durationMs = 2600;
+    if (typeof options.durationMs === 'number' && isFinite(options.durationMs) && options.durationMs > 0) {
+      durationMs = Math.min(10000, Math.max(600, Math.round(options.durationMs)));
+    }
+    if (currentSpeech && currentSpeech.timer) {
+      window.clearTimeout(currentSpeech.timer);
+    }
+    bubbleEl.textContent = content;
+    bubbleEl.classList.remove('is-empty');
+    bubbleEl.classList.add('is-visible');
+    const token = {};
+    const timer = window.setTimeout(function () {
+      if (!currentSpeech || currentSpeech.token !== token) return;
+      currentSpeech = null;
+      bubbleEl.textContent = '';
+      bubbleEl.classList.remove('is-visible');
+      bubbleEl.classList.add('is-empty');
+    }, durationMs);
+    currentSpeech = {
+      text: content,
+      priority: priority,
+      durationMs: durationMs,
+      timer: timer,
+      token: token,
+    };
+    return true;
+  }
+
+  function extractPayloadOverrides(payload) {
+    const overrides = {};
+    if (!payload || typeof payload !== 'object') return overrides;
+    if (typeof payload.tier === 'number') overrides.tier = payload.tier;
+    if (typeof payload.actionBoost === 'number') overrides.actionBoost = payload.actionBoost;
+    if (typeof payload.levelIndex === 'number') overrides.levelIndex = payload.levelIndex;
+    if (typeof payload.aura === 'string') overrides.aura = payload.aura;
+    return overrides;
+  }
+
+  function mergePayloadModifiers(base, payload) {
+    const overrides = extractPayloadOverrides(payload);
+    if (Object.keys(overrides).length === 0) return base;
+    const merged = {
+      tier: Object.prototype.hasOwnProperty.call(overrides, 'tier') ? overrides.tier : base.tier,
+      accessories: base.accessories.slice(),
+      actionBoost: Object.prototype.hasOwnProperty.call(overrides, 'actionBoost')
+        ? overrides.actionBoost
+        : base.actionBoost,
+      aura: Object.prototype.hasOwnProperty.call(overrides, 'aura') ? overrides.aura : base.aura,
+      levelIndex: Object.prototype.hasOwnProperty.call(overrides, 'levelIndex')
+        ? overrides.levelIndex
+        : base.levelIndex,
+    };
+    return Core.normalizeModifiers(merged);
+  }
+
+  function handleReactionSpeech(type, payload) {
+    if (payload && payload.speech === false) return;
+    if (payload && typeof payload.speech === 'string' && payload.speech.trim()) {
+      const isHigh = type === 'levelUp';
+      say(payload.speech, { priority: isHigh ? 'high' : 'normal', durationMs: isHigh ? 3200 : 2600 });
+      return;
+    }
+    if (type === 'greet') {
+      say(pickNextLine(currentSpecies, 'greet'), { priority: 'normal' });
+    } else if (type === 'pet') {
+      say(pickNextLine(currentSpecies, 'pet'), { priority: 'normal' });
+    } else if (type === 'celebrate') {
+      say(pickNextLine(currentSpecies, 'complete'), { priority: 'normal' });
+    }
+  }
+
+  function endReaction() {
+    if (!activeReaction) return;
+    if (activeReaction.timer) {
+      window.clearTimeout(activeReaction.timer);
+    }
+    activeReaction = null;
+    if (stageState) stageState.reaction = null;
+    if (!initialized || !avatarBtn) return;
+    avatarBtn.removeAttribute('data-reaction');
+    renderModifiers(currentModifiers);
+    const bodyState = readBodyState();
+    syncStageEnvironment();
+    applyAmbientActionClass(bodyState.action);
+    requestRender();
+  }
+
+  function cancelActiveReaction() {
+    if (activeReaction && activeReaction.timer) {
+      window.clearTimeout(activeReaction.timer);
+    }
+    activeReaction = null;
+    if (stageState) stageState.reaction = null;
+    if (avatarBtn) {
+      avatarBtn.removeAttribute('data-reaction');
+    }
+    requestRender();
+  }
+
+  function startReactionInternal(type, payload, options) {
+    if (!Core.isValidReactionType(type) || !avatarBtn || !initialized) return false;
+    const opts = options || {};
+    const priority = Core.getReactionPriority(type);
+    if (activeReaction && priority < activeReaction.priority) {
+      return false;
+    }
+    const safePayload = payload && typeof payload === 'object' ? payload : null;
+    const durationMs = Core.getReactionDuration(type, safePayload ? safePayload.durationMs : undefined);
+
+    if (activeReaction && activeReaction.timer) {
+      window.clearTimeout(activeReaction.timer);
+    }
+
+    removeActionClasses();
+    avatarBtn.removeAttribute('data-reaction');
+    const effectiveModifiers = mergePayloadModifiers(currentModifiers, safePayload);
+    void avatarBtn.offsetWidth;
+
+    avatarBtn.classList.add('pet-action-' + type);
+    avatarBtn.dataset.action = type;
+    avatarBtn.dataset.reaction = type;
+    renderModifiers(effectiveModifiers);
+
+    if (stageState && Pixels) {
+      syncStageSpecies();
+      syncStageEnvironment();
+      syncStageModifiers(effectiveModifiers);
+      Pixels.triggerPixelReaction(stageState, type, {
+        durationMs: durationMs,
+        treatId: safePayload && typeof safePayload.treatId === 'string' ? safePayload.treatId : undefined,
+      });
+      requestRender();
+    }
+
+    const token = { type: type };
+    const timer = window.setTimeout(function () {
+      if (!activeReaction || activeReaction.token !== token) return;
+      endReaction();
+    }, durationMs);
+
+    activeReaction = {
+      type: type,
+      priority: priority,
+      durationMs: durationMs,
+      payload: safePayload,
+      token: token,
+      timer: timer,
+    };
+
+    if (!opts.suppressSpeech) {
+      handleReactionSpeech(type, safePayload);
+    }
+    return true;
+  }
+
+  function triggerReaction(type, payload) {
+    return startReactionInternal(type, payload, { suppressSpeech: false });
+  }
+
+  function setModifiers(modifiers) {
+    currentModifiers = Core.normalizeModifiers(modifiers);
+    if (initialized && avatarBtn) {
+      if (activeReaction) {
+        renderModifiers(mergePayloadModifiers(currentModifiers, activeReaction.payload));
+      } else {
+        renderModifiers(currentModifiers);
+      }
+    }
+    return {
+      tier: currentModifiers.tier,
+      accessories: currentModifiers.accessories.slice(),
+      actionBoost: currentModifiers.actionBoost,
+      aura: currentModifiers.aura,
+      levelIndex: currentModifiers.levelIndex,
+    };
+  }
+
+  function getModifiers() {
+    return {
+      tier: currentModifiers.tier,
+      accessories: currentModifiers.accessories.slice(),
+      actionBoost: currentModifiers.actionBoost,
+      aura: currentModifiers.aura,
+      levelIndex: currentModifiers.levelIndex,
+    };
+  }
+
+  function getSpecies() {
+    return currentSpecies;
+  }
+
+  function dispatchPetEvent(name, detail) {
+    try {
+      document.dispatchEvent(new CustomEvent(name, { detail: detail }));
+    } catch (error) {
+      /* 事件派发失败不影响宠物主流程 */
+    }
+  }
+
+  function setSpecies(speciesId) {
+    if (!Core.isValidSpecies(speciesId)) return false;
+    if (!initialized || !avatarBtn) {
+      currentSpecies = speciesId;
+      if (PetStorage) {
+        PetStorage.savePetSelection(resolveStorage(), {
+          schemaVersion: Core.PET_SCHEMA_VERSION,
+          species: speciesId,
+        });
+      }
+      return true;
+    }
+    if (speciesId === currentSpecies) return true;
+
+    const prevSpecies = currentSpecies;
+    currentSpecies = speciesId;
+    if (PetStorage) {
+      PetStorage.savePetSelection(storage, {
+        schemaVersion: Core.PET_SCHEMA_VERSION,
+        species: speciesId,
+      });
+    }
+
+    cancelActiveReaction();
+    clearSpeech();
+    syncStageSpecies();
+    syncStageEnvironment();
+    updateSpeciesUI();
+    renderModifiers(currentModifiers);
+    requestRender();
+    startReactionInternal('greet', null, { suppressSpeech: false });
+
+    const species = Core.getSpecies(speciesId);
+    dispatchPetEvent('pet:species-change', {
+      species: speciesId,
+      prevSpecies: prevSpecies,
+      treatName: species.treatName,
+      at: Date.now(),
+    });
+    return true;
+  }
+
+  function handlePetClick() {
+    if (!initialized || !avatarBtn) return;
+    startReactionInternal('pet', null, { suppressSpeech: true });
+
+    const detail = {
+      species: currentSpecies,
+      mode: readBodyMode(),
+      status: readBodyStatus(),
+      at: Date.now(),
+    };
+    let notCanceled = true;
+    try {
+      const event = new CustomEvent('pet:click', { detail: detail, cancelable: true });
+      notCanceled = document.dispatchEvent(event);
+    } catch (error) {
+      notCanceled = true;
+    }
+    if (notCanceled) {
+      say(pickNextLine(currentSpecies, 'pet'), { priority: 'normal', durationMs: 2600 });
+    }
+  }
+
+  function clickLogicalX(clientX) {
+    if (!canvasEl || !stageState) return 0;
+    const rect = canvasEl.getBoundingClientRect();
+    const width = rect.width || 1;
+    const ratio = (clientX - rect.left) / width;
+    return ratio * logicalWidth - stageOffset;
+  }
+
+  function handleStageClick(event) {
+    if (!initialized || !stageState || !Pixels) {
+      handlePetClick();
+      return;
+    }
+    const isSynthetic = !event || event.detail === 0;
+    if (isSynthetic) {
+      handlePetClick();
+      return;
+    }
+    const clickX = clickLogicalX(event.clientX);
+    const center = stageState.x + 12;
+    if (Math.abs(clickX - center) <= 22) {
+      handlePetClick();
+      return;
+    }
+    const started = Pixels.commandWalkTo(stageState, clickX);
+    if (started) {
+      requestRender();
+    } else {
+      handlePetClick();
+    }
+  }
+
+  function focusPickerOption(index) {
+    const option = pickerOptions[index];
+    if (!option) return;
+    try {
+      option.focus({ preventScroll: true });
+    } catch (error) {
+      option.focus();
+    }
+  }
+
+  function openPicker() {
+    if (!pickerEl || !switcherTrigger || pickerOpen) return;
+    pickerOpen = true;
+    pickerEl.hidden = false;
+    switcherTrigger.setAttribute('aria-expanded', 'true');
+    if (zoneEl) zoneEl.classList.add('is-picker-open');
+    updateSpeciesUI();
+    const selectedIndex = Math.max(0, Core.SPECIES_IDS.indexOf(currentSpecies));
+    focusPickerOption(selectedIndex);
+  }
+
+  function closePicker(returnFocus) {
+    if (!pickerEl || !switcherTrigger || !pickerOpen) return;
+    pickerOpen = false;
+    pickerEl.hidden = true;
+    switcherTrigger.setAttribute('aria-expanded', 'false');
+    if (zoneEl) zoneEl.classList.remove('is-picker-open');
+    if (returnFocus) {
+      try {
+        switcherTrigger.focus({ preventScroll: true });
+      } catch (error) {
+        switcherTrigger.focus();
+      }
+    }
+  }
+
+  function togglePicker() {
+    if (pickerOpen) {
+      closePicker(true);
+    } else {
+      openPicker();
+    }
+  }
+
+  function handlePickerChangeByStep(key) {
+    let currentIndex = pickerOptions.findIndex(function (option) {
+      return option === document.activeElement;
+    });
+    if (currentIndex === -1) {
+      currentIndex = Core.SPECIES_IDS.indexOf(currentSpecies);
+    }
+    let nextIndex;
+    if (key === 'Home') {
+      nextIndex = 0;
+    } else if (key === 'End') {
+      nextIndex = pickerOptions.length - 1;
+    } else {
+      const step = key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 1;
+      nextIndex = (currentIndex + step + pickerOptions.length) % pickerOptions.length;
+    }
+    const nextSpecies = pickerOptions[nextIndex].dataset.species;
+    setSpecies(nextSpecies);
+    updateSpeciesUI();
+    focusPickerOption(nextIndex);
+  }
+
+  function handlePickerKeyDown(event) {
+    if (!pickerOpen) return;
+    const key = event.key;
+    if (key === 'Escape' || key === 'Esc') {
+      event.preventDefault();
+      event.stopPropagation();
+      closePicker(true);
+      return;
+    }
+    if (
+      key === 'ArrowLeft' ||
+      key === 'ArrowRight' ||
+      key === 'ArrowUp' ||
+      key === 'ArrowDown' ||
+      key === 'Home' ||
+      key === 'End'
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      handlePickerChangeByStep(key);
+      return;
+    }
+    if (isActivationKey(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) {
+        const focused = pickerOptions.find(function (option) {
+          return option === document.activeElement;
+        });
+        if (focused) {
+          setSpecies(focused.dataset.species);
+          closePicker(true);
+        }
+      }
+    }
+  }
+
+  function handleSettingSelect(btn) {
+    if (!btn) return;
+    setSpecies(btn.dataset.species);
+    updateSpeciesUI();
+  }
+
+  function handleSettingsGridKeyDown(event) {
+    const key = event.key;
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'ArrowUp' && key !== 'ArrowDown') {
+      return;
+    }
+    const focusedIndex = settingsOptions.findIndex(function (option) {
+      return option === document.activeElement;
+    });
+    if (focusedIndex === -1) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const step = key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 1;
+    const nextIndex = (focusedIndex + step + settingsOptions.length) % settingsOptions.length;
+    const nextBtn = settingsOptions[nextIndex];
+    setSpecies(nextBtn.dataset.species);
+    updateSpeciesUI();
+    try {
+      nextBtn.focus({ preventScroll: true });
+    } catch (error) {
+      nextBtn.focus();
+    }
+  }
+
+  function handleDocumentClick(event) {
+    if (!pickerOpen) return;
+    const target = event.target;
+    if (pickerEl && target && pickerEl.contains(target)) return;
+    if (switcherTrigger && target && switcherTrigger.contains(target)) return;
+    closePicker(false);
+  }
+
+  function handleDocumentKeyDown(event) {
+    if (!pickerOpen) return;
+    if (event.key === 'Escape' || event.key === 'Esc') {
+      event.preventDefault();
+      event.stopPropagation();
+      closePicker(true);
+    }
+  }
+
+  function bindEvents() {
+    avatarBtn.addEventListener('keydown', function (event) {
+      if (!isActivationKey(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) handlePetClick();
+    });
+    avatarBtn.addEventListener('click', handleStageClick);
+
+    switcherTrigger.addEventListener('keydown', function (event) {
+      if (isActivationKey(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) togglePicker();
+        return;
+      }
+      if ((event.key === 'Escape' || event.key === 'Esc') && pickerOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        closePicker(true);
+      }
+    });
+    switcherTrigger.addEventListener('click', function () {
+      togglePicker();
+    });
+
+    pickerOptions.forEach(function (option) {
+      option.addEventListener('click', function () {
+        setSpecies(option.dataset.species);
+        closePicker(true);
+      });
+      option.addEventListener('keydown', function (event) {
+        if (!isActivationKey(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) {
+          setSpecies(option.dataset.species);
+          closePicker(true);
+        }
+      });
+    });
+    if (pickerEl) {
+      pickerEl.addEventListener('keydown', handlePickerKeyDown);
+    }
+
+    settingsOptions.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        handleSettingSelect(btn);
+      });
+      btn.addEventListener('keydown', function (event) {
+        if (!isActivationKey(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) handleSettingSelect(btn);
+      });
+    });
+    if (settingsGridEl) {
+      settingsGridEl.addEventListener('keydown', handleSettingsGridKeyDown);
+    }
+
+    document.addEventListener('click', handleDocumentClick);
+    document.addEventListener('keydown', handleDocumentKeyDown);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', function () {
+      closePicker(false);
+      stopLoop();
+    });
+  }
+
+  function handleBodyStateChange() {
+    if (!initialized) return;
+    const current = readBodyState();
+    if (!lastBodyState) {
+      lastBodyState = current;
+      return;
+    }
+    const key = current.mode + '|' + current.status;
+    const lastKey = lastBodyState.mode + '|' + lastBodyState.status;
+    if (key === lastKey) return;
+    const prev = lastBodyState;
+    lastBodyState = current;
+
+    if (ambientLabelEl) {
+      ambientLabelEl.textContent = current.label;
+    }
+    markNeedsResize();
+    syncStageEnvironment();
+    if (!activeReaction) {
+      applyAmbientActionClass(current.action);
+    }
+    requestRender();
+
+    const becameCompleted = current.status === 'completed' && prev.status !== 'completed';
+    if (becameCompleted && current.mode === 'focus') {
+      startReactionInternal('celebrate', null, { suppressSpeech: false });
+      return;
+    }
+    if (activeReaction) return;
+
+    const sameAmbient =
+      current.action === prev.action && current.label === prev.label && current.scene === prev.scene;
+    if (sameAmbient) return;
+
+    say(pickNextLine(currentSpecies, current.scene), { priority: 'normal', durationMs: 2600 });
+  }
+
+  function observeBody() {
+    if (typeof MutationObserver !== 'function' || !document.body) return;
+    bodyObserver = new MutationObserver(function () {
+      handleBodyStateChange();
+    });
+    bodyObserver.observe(document.body, {
+      attributes: true,
+      attributeFilter: ['data-mode', 'data-status'],
+    });
+  }
+
+  function init() {
+    if (initialized) return;
+    stageEl = document.getElementById('pet-stage');
+    if (!stageEl) return;
+    zoneEl =
+      document.getElementById('pet-companion-zone') ||
+      (stageEl.parentElement && stageEl.parentElement.classList.contains('pet-companion-zone')
+        ? stageEl.parentElement
+        : null);
+    settingsGridEl = document.getElementById('pet-settings-grid');
+    storage = resolveStorage();
+
+    const selection = PetStorage
+      ? PetStorage.loadPetSelection(storage)
+      : { schemaVersion: Core.PET_SCHEMA_VERSION, species: Core.DEFAULT_SPECIES_ID };
+    currentSpecies = Core.normalizeSpeciesId(selection.species);
+    currentModifiers = Core.normalizeModifiers(null);
+
+    setupReducedMotion();
+
+    buildStageMarkup();
+    buildPickerMarkup();
+    buildSettingsMarkup();
+    bindEvents();
+
+    const bodyState = readBodyState();
+    if (Pixels && typeof Pixels.createPixelStageState === 'function') {
+      stageState = Pixels.createPixelStageState({
+        stageWidth: 120,
+        species: currentSpecies,
+        mode: bodyState.mode,
+        ambientAction: bodyState.action,
+        reducedMotion: reducedMotion,
+      });
+    }
+    syncStageSpecies();
+    syncStageEnvironment();
+    syncStageModifiers(currentModifiers);
+
+    initialized = true;
+    updateSpeciesUI();
+    renderModifiers(currentModifiers);
+
+    lastBodyState = bodyState;
+    if (ambientLabelEl) ambientLabelEl.textContent = bodyState.label;
+    applyAmbientActionClass(bodyState.action);
+    observeBody();
+    setupResizeHandling();
+
+    measureCanvas();
+    renderStage();
+    if (reducedMotion) {
+      if (stageState && Pixels) Pixels.stepPixelStage(stageState, 1);
+      renderStage();
+    } else {
+      startLoop();
+    }
+
+    say(pickNextLine(currentSpecies, bodyState.scene), { priority: 'normal', durationMs: 2800 });
+  }
+
+  const api = {
+    getSpecies: getSpecies,
+    setSpecies: setSpecies,
+    triggerReaction: triggerReaction,
+    say: say,
+    setModifiers: setModifiers,
+    getModifiers: getModifiers,
+    getActiveReaction: function () {
+      return activeReaction ? activeReaction.type : null;
+    },
+    getAmbientAction: function () {
+      const state = readBodyState();
+      return state.action;
+    },
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init, { once: true });
+  } else {
+    init();
+  }
+
+  return api;
+});

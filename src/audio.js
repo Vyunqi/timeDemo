@@ -17,6 +17,21 @@
   const SILENCE_GAIN = 0.0001;
   const NOTIFICATION_TAG = 'timeDemo.pomodoro';
 
+  // 阶段二新增：投喂咀嚼音与升级欢呼琶音参数（保持原 4 个导出不变）
+  const TREAT_NOTES = Object.freeze([
+    Object.freeze({ from: 260, to: 195, offset: 0, duration: 0.075 }),
+    Object.freeze({ from: 295, to: 215, offset: 0.1, duration: 0.075 }),
+    Object.freeze({ from: 360, to: 430, offset: 0.2, duration: 0.075 }),
+  ]);
+  const TREAT_ATTACK_SECONDS = 0.012;
+  const TREAT_PEAK_GAIN = 0.1;
+
+  const LEVEL_UP_NOTES = Object.freeze([523.25, 659.25, 783.99, 1046.5]);
+  const LEVEL_UP_STAGGER_SECONDS = 0.085;
+  const LEVEL_UP_ATTACK_SECONDS = 0.02;
+  const LEVEL_UP_DECAY_SECONDS = 0.65;
+  const LEVEL_UP_PEAK_GAIN = 0.13;
+
   let audioContext = null;
 
   function getAudioContextConstructor() {
@@ -106,6 +121,94 @@
     }
   }
 
+  function scheduleTreatFeedback(ctx) {
+    const baseTime = ctx.currentTime + 0.02;
+    TREAT_NOTES.forEach(function (note) {
+      const startTime = baseTime + note.offset;
+      const endTime = startTime + note.duration;
+      const stopTime = endTime + 0.03;
+
+      const oscillator = ctx.createOscillator();
+      const gainNode = ctx.createGain();
+
+      oscillator.type = 'triangle';
+      oscillator.frequency.setValueAtTime(note.from, startTime);
+      oscillator.frequency.linearRampToValueAtTime(note.to, endTime);
+
+      gainNode.gain.setValueAtTime(SILENCE_GAIN, startTime);
+      gainNode.gain.linearRampToValueAtTime(TREAT_PEAK_GAIN, startTime + TREAT_ATTACK_SECONDS);
+      gainNode.gain.exponentialRampToValueAtTime(SILENCE_GAIN, endTime);
+
+      oscillator.connect(gainNode);
+      gainNode.connect(ctx.destination);
+
+      oscillator.start(startTime);
+      oscillator.stop(stopTime);
+    });
+    return true;
+  }
+
+  function scheduleLevelUpCheer(ctx) {
+    const baseTime = ctx.currentTime + 0.02;
+    LEVEL_UP_NOTES.forEach(function (frequency, index) {
+      const startTime = baseTime + index * LEVEL_UP_STAGGER_SECONDS;
+      const envelopeEnd = startTime + LEVEL_UP_ATTACK_SECONDS + LEVEL_UP_DECAY_SECONDS;
+      const stopTime = envelopeEnd + 0.04;
+
+      const oscillator = ctx.createOscillator();
+      const gainNode = ctx.createGain();
+
+      oscillator.type = 'sine';
+      oscillator.frequency.setValueAtTime(frequency, startTime);
+
+      gainNode.gain.setValueAtTime(SILENCE_GAIN, startTime);
+      gainNode.gain.linearRampToValueAtTime(LEVEL_UP_PEAK_GAIN, startTime + LEVEL_UP_ATTACK_SECONDS);
+      gainNode.gain.exponentialRampToValueAtTime(SILENCE_GAIN, envelopeEnd);
+
+      oscillator.connect(gainNode);
+      gainNode.connect(ctx.destination);
+
+      oscillator.start(startTime);
+      oscillator.stop(stopTime);
+    });
+    return true;
+  }
+
+  function playScheduledSound(scheduler) {
+    const ctx = getAudioContext();
+    if (!ctx) {
+      return Promise.resolve(false);
+    }
+    try {
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        return Promise.resolve(ctx.resume()).then(function () {
+          return scheduler(ctx);
+        }).catch(function () {
+          return false;
+        });
+      }
+      return Promise.resolve(scheduler(ctx));
+    } catch (error) {
+      return Promise.resolve(false);
+    }
+  }
+
+  function playTreatFeedback() {
+    try {
+      return playScheduledSound(scheduleTreatFeedback);
+    } catch (error) {
+      return Promise.resolve(false);
+    }
+  }
+
+  function playLevelUpCheer() {
+    try {
+      return playScheduledSound(scheduleLevelUpCheer);
+    } catch (error) {
+      return Promise.resolve(false);
+    }
+  }
+
   function isNotificationSupported() {
     return typeof window !== 'undefined' &&
       typeof window.Notification !== 'undefined' &&
@@ -138,5 +241,7 @@
     playCompletionChime: playCompletionChime,
     isNotificationSupported: isNotificationSupported,
     sendBrowserNotification: sendBrowserNotification,
+    playTreatFeedback: playTreatFeedback,
+    playLevelUpCheer: playLevelUpCheer,
   };
 });

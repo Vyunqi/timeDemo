@@ -10,14 +10,18 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%3E%3Ccircle%20cx='12'%20cy='13.5'%20r='8'%20fill='%23D94E3B'/%3E%3Cpath%20d='M12%207c0-2%201-3.5%203-4.3M12%207c-.5-1.5-1.5-2.5-3-3'%20stroke='%235C9A62'%20stroke-width='1.8'%20stroke-linecap='round'%20fill='none'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles.css" />
   <link rel="stylesheet" href="./pet.css" />
+  <link rel="stylesheet" href="./bond.css" />
   <script defer src="./src/timer-core.js"></script>
   <script defer src="./src/storage.js"></script>
   <script defer src="./src/audio.js"></script>
   <script defer src="./src/pet-core.js"></script>
   <script defer src="./src/pet-storage.js"></script>
   <script defer src="./src/pet-pixels.js"></script>
+  <script defer src="./src/bond-core.js"></script>
+  <script defer src="./src/bond-storage.js"></script>
   <script defer src="./src/app.js"></script>
   <script defer src="./src/pet-view.js"></script>
+  <script defer src="./src/bond-view.js"></script>
 </head>
 <body data-testid="app-root" data-mode="focus" data-status="idle">
   <div class="app-shell">
@@ -69,6 +73,7 @@
 
       <section class="pet-companion-zone" id="pet-companion-zone" data-testid="pet-companion-zone" aria-label="陪伴宠物">
         <div class="pet-stage" id="pet-stage" data-testid="pet-stage"></div>
+        <div class="bond-panel" id="bond-panel" data-testid="bond-panel"></div>
       </section>
 
       <div class="timer-stage" id="timer-panel" role="tabpanel" aria-labelledby="tab-focus">

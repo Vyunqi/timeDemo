@@ -65,6 +65,20 @@
     return null;
   })();
 
+  const PetPlay = (function () {
+    if (typeof globalThis !== 'undefined' && globalThis.PomodoroPetPlay) {
+      return globalThis.PomodoroPetPlay;
+    }
+    if (typeof require === 'function') {
+      try {
+        return require('./pet-play.js');
+      } catch (error) {
+        return null;
+      }
+    }
+    return null;
+  })();
+
   /* ======================================================================
      像素头像 / 精灵渲染辅助（纯内联像素 SVG + 整数倍 Canvas）
      ====================================================================== */
@@ -127,8 +141,14 @@
       getStageInfo: function () {
         return null;
       },
+      getPlaySnapshot: function () {
+        return null;
+      },
       performPetTap: function () {
         return null;
+      },
+      performPetLongPress: function () {
+        return { ok: false, reactionType: null, line: null };
       },
       getStageSnapshot: function () {
         return {
@@ -143,6 +163,7 @@
           ambientAction: 'idle',
           ambientLabel: '准备中',
           activeReaction: null,
+          play: null,
           stage: null,
         };
       },
@@ -197,6 +218,27 @@
   let resizeObserver = null;
   const frameCache = new Map();
 
+  /* V2 玩法运行态 */
+  let playState = null;
+  let playStorageState = null;
+  let currentFocusCount = 0;
+  let playLineCounters = {};
+  let quickCornerEl = null;
+  let quickToolbarEl = null;
+  let quickToggleEl = null;
+  let quickButtonEls = {};
+  let fortuneCardEl = null;
+  let fortuneTextEl = null;
+  let fortuneCloseEl = null;
+  let fortuneTimer = null;
+  let pointerHoldTimer = null;
+  let activePointerId = null;
+  let lastPointerHandledAt = 0;
+  let lastHoverMoveAt = 0;
+  let reunionChecked = false;
+  let playSoundLastAt = {};
+  let hasPointerEvents = false;
+
   const HEART_GRID = Object.freeze(['.x.x.', 'xxxxx', '.xxx.', '..x..']);
   const BIG_HEART_GRID = Object.freeze([
     '.xx.xx.',
@@ -208,7 +250,8 @@
   ]);
   const ZZZ_GRID = Object.freeze(['xxx', '.x.', 'xxx']);
   const NOTE_GRID = Object.freeze(['..xx.', '..x.x', '..x..', 'xxx..', 'xxx..']);
-  const MAX_FRAME_CACHE = 320;
+  const MAX_FRAME_CACHE =
+    Pixels && typeof Pixels.FRAME_CACHE_LIMIT === 'number' ? Pixels.FRAME_CACHE_LIMIT : 512;
   const EXTRA_REACTION_TYPES = Object.freeze(['signature', 'heartPose', 'parade']);
   const EXTRA_REACTION_PRIORITIES = Object.freeze({ signature: 3, heartPose: 3, parade: 5 });
   const EXTRA_REACTION_DURATIONS = Object.freeze({ signature: 1600, heartPose: 1350, parade: 2600 });
@@ -245,6 +288,677 @@
 
   function readBodyState() {
     return Core.deriveAmbient(readBodyMode(), readBodyStatus());
+  }
+
+  /* ======================================================================
+     V2 玩法：存储 / 时段 / 专注纪念物 / 表情气泡 / 手势 / 快捷条 / 幸运纸条
+     ====================================================================== */
+
+  function nowMs() {
+    if (typeof performance !== 'undefined' && performance && typeof performance.now === 'function') {
+      return performance.now();
+    }
+    return Date.now();
+  }
+
+  function resolveLocalDateKey(date) {
+    const d = date instanceof Date ? date : new Date();
+    return (
+      d.getFullYear() +
+      '-' +
+      String(d.getMonth() + 1).padStart(2, '0') +
+      '-' +
+      String(d.getDate()).padStart(2, '0')
+    );
+  }
+
+  function getHourBucketNow() {
+    if (PetPlay && typeof PetPlay.getHourBucketForHour === 'function') {
+      return PetPlay.getHourBucketForHour(new Date().getHours());
+    }
+    return 1;
+  }
+
+  function readFocusCountFromBond() {
+    try {
+      const BondView = typeof globalThis !== 'undefined' ? globalThis.PomodoroBondView : null;
+      if (BondView && typeof BondView.getView === 'function') {
+        const view = BondView.getView(currentSpecies);
+        if (view && typeof view.focusCompletedCount === 'number' && isFinite(view.focusCompletedCount)) {
+          return Math.max(0, Math.floor(view.focusCompletedCount));
+        }
+      }
+    } catch (error) {
+      /* 忽略 */
+    }
+    return 0;
+  }
+
+  function syncFocusCountFromBond() {
+    currentFocusCount = readFocusCountFromBond();
+    if (playState) playState.focusCount = currentFocusCount;
+  }
+
+  function ensurePlayStorage() {
+    if (playStorageState && typeof playStorageState === 'object') return playStorageState;
+    const dateKey = resolveLocalDateKey(new Date());
+    if (PetPlay && typeof PetPlay.loadPlayStorage === 'function') {
+      playStorageState = PetPlay.loadPlayStorage(storage, dateKey);
+    } else {
+      playStorageState = {
+        schemaVersion: 1,
+        lastSeenAt: 0,
+        lastReunionAt: 0,
+        dateKey: dateKey,
+        fortunesOpenedToday: 0,
+      };
+    }
+    return playStorageState;
+  }
+
+  function persistPlayStorage() {
+    if (!playStorageState) return;
+    if (PetPlay && typeof PetPlay.savePlayStorage === 'function') {
+      PetPlay.savePlayStorage(storage, playStorageState, resolveLocalDateKey(new Date()));
+    }
+  }
+
+  function syncPlayEnvironment() {
+    if (!playState || !stageState || !PetPlay) return;
+    playState.mode = stageState.mode;
+    playState.status = readBodyStatus();
+    playState.species = currentSpecies;
+    playState.levelIndex = currentLevelIndex();
+    playState.reducedMotion = reducedMotion;
+    playState.stageWidth = stageState.stageWidth;
+    playState.minX = stageState.minX;
+    playState.maxX = stageState.maxX;
+    playState.focusCount = currentFocusCount;
+    playState.hourBucket = getHourBucketNow();
+  }
+
+  function sayPlayKey(key, opts) {
+    if (!PetPlay) return false;
+    const cacheKey = currentSpecies + '|play|' + key;
+    const index = playLineCounters[cacheKey] || 0;
+    playLineCounters[cacheKey] = index + 1;
+    const text = PetPlay.pickPlayLine(currentSpecies, key, index);
+    if (!text) return false;
+    const o = opts && typeof opts === 'object' ? opts : {};
+    return say(text, {
+      priority: o.priority === 'high' ? 'high' : 'normal',
+      durationMs: typeof o.durationMs === 'number' ? o.durationMs : 2600,
+    });
+  }
+
+  function showPlayEmote(key, duration) {
+    if (!playState || !PetPlay) return;
+    PetPlay.setEmote(playState, key, duration);
+  }
+
+  function showFortuneCard(text) {
+    if (!fortuneCardEl) return;
+    if (fortuneTextEl) fortuneTextEl.textContent = String(text || '');
+    fortuneCardEl.hidden = false;
+    if (fortuneTimer) {
+      window.clearTimeout(fortuneTimer);
+      fortuneTimer = null;
+    }
+    fortuneTimer = window.setTimeout(function () {
+      fortuneTimer = null;
+      if (fortuneCardEl) fortuneCardEl.hidden = true;
+    }, 9000);
+  }
+
+  function hideFortuneCard(returnFocus) {
+    if (fortuneTimer) {
+      window.clearTimeout(fortuneTimer);
+      fortuneTimer = null;
+    }
+    if (fortuneCardEl) fortuneCardEl.hidden = true;
+    if (returnFocus && quickToggleEl) {
+      try {
+        quickToggleEl.focus({ preventScroll: true });
+      } catch (error) {
+        quickToggleEl.focus();
+      }
+    }
+  }
+
+  function handlePlayBlocked(ev) {
+    if (!ev || !PetPlay) return;
+    const reason = ev.reason;
+    if (reason === 'focus') {
+      sayPlayKey('focusBlock');
+      showPlayEmote('question', 1.2);
+    } else if (reason === 'longBreak' || reason === 'summon') {
+      sayPlayKey('sleepBlock');
+      showPlayEmote('zzz', 1.2);
+    } else if (reason === 'level') {
+      const hint = PetPlay.getUnlockHint(ev.feature);
+      if (hint) say(hint, { priority: 'normal', durationMs: 2600 });
+      showPlayEmote('question', 1.2);
+    }
+  }
+
+  function playSoundVariant(ev) {
+    if (!ev || typeof ev.variant !== 'string' || !ev.variant) return;
+    const now = nowMs();
+    const cooldown = ev.variant === 'purr' ? 480 : ev.variant === 'toyBounce' ? 140 : 120;
+    if (playSoundLastAt[ev.variant] && now - playSoundLastAt[ev.variant] < cooldown) return;
+    playSoundLastAt[ev.variant] = now;
+    const opts = { variant: ev.variant };
+    if (typeof ev.combo === 'number') opts.combo = ev.combo;
+    playSoundSafely(opts);
+  }
+
+  function handlePlayEvents(events) {
+    if (!events || !events.length) return;
+    for (let i = 0; i < events.length; i += 1) {
+      const ev = events[i];
+      if (!ev || !ev.type) continue;
+      if (ev.type === 'emote') {
+        showPlayEmote(ev.key, ev.duration);
+      } else if (ev.type === 'sound') {
+        playSoundVariant(ev);
+      } else if (ev.type === 'speech') {
+        sayPlayKey(ev.key);
+      } else if (ev.type === 'blocked') {
+        handlePlayBlocked(ev);
+      } else if (ev.type === 'giftCooldown') {
+        sayPlayKey('giftCooldown');
+        showPlayEmote('question', 1.2);
+      } else if (ev.type === 'fortune') {
+        showFortuneCard(ev.text);
+        if (playStorageState && PetPlay && typeof PetPlay.recordFortuneOpened === 'function') {
+          playStorageState = PetPlay.recordFortuneOpened(
+            playStorageState,
+            resolveLocalDateKey(new Date()),
+            Date.now()
+          );
+          persistPlayStorage();
+        }
+      } else if (ev.type === 'part') {
+        dispatchPetEvent('pet:part', { species: currentSpecies, part: ev.part, at: Date.now() });
+      } else if (ev.type === 'nuzzle') {
+        dispatchPetEvent('pet:nuzzle', {
+          species: currentSpecies,
+          levelIndex: currentLevelIndex(),
+          at: Date.now(),
+        });
+      } else if (ev.type === 'lift') {
+        dispatchPetEvent('pet:lift', { species: currentSpecies, at: Date.now() });
+      } else if (ev.type === 'land') {
+        dispatchPetEvent('pet:land', { species: currentSpecies, at: Date.now() });
+      } else if (ev.type === 'purrEnd') {
+        dispatchPetEvent('pet:purr-end', { species: currentSpecies, at: Date.now() });
+      }
+    }
+  }
+
+  function interruptPlayForCoreReaction() {
+    if (!playState) return;
+    playState.reaction = null;
+    playState.purr = null;
+    playState.ambient = null;
+    playState.hoverLook = null;
+    if (playState.toy) {
+      playState.toy.aiPhase = 'done';
+      playState.toy.dragging = false;
+      playState.toy.vx = 0;
+      playState.toy.vy = 0;
+      playState.toy.resting = true;
+    }
+    if (playState.lifted || playState.dropping) {
+      playState.lifted = false;
+      playState.dropping = false;
+      playState.dropVy = 0;
+      if (stageState && Pixels) stageState.y = Pixels.PET_GROUND_Y;
+    }
+    playState.overlayPose = null;
+    playState.overlayY = null;
+    playState.overlayActive = false;
+  }
+
+  function syncQuickBarState() {
+    if (!quickButtonEls) return;
+    const level = currentLevelIndex();
+    const required = { toy: 2, purr: 1, nuzzle: 2, gift: 3 };
+    const labels = { toy: '丢玩具', purr: '撸毛', nuzzle: '贴贴', gift: '礼物' };
+    Object.keys(required).forEach(function (name) {
+      const btn = quickButtonEls[name];
+      if (!btn) return;
+      const req = required[name];
+      const locked = level < req;
+      btn.classList.toggle('is-locked', locked);
+      const title = locked ? labels[name] + '（Lv.' + (req + 1) + ' 解锁）' : labels[name];
+      btn.setAttribute('aria-label', title);
+      btn.title = title;
+    });
+  }
+
+  function openQuickBar() {
+    if (!quickToolbarEl || !quickToggleEl) return;
+    quickToolbarEl.hidden = false;
+    quickToggleEl.setAttribute('aria-expanded', 'true');
+    const first = quickButtonEls.toy || quickButtonEls.purr || quickButtonEls.nuzzle;
+    if (first) {
+      try {
+        first.focus({ preventScroll: true });
+      } catch (error) {
+        first.focus();
+      }
+    }
+  }
+
+  function closeQuickBar(returnFocus) {
+    if (!quickToolbarEl || !quickToggleEl) return;
+    quickToolbarEl.hidden = true;
+    quickToggleEl.setAttribute('aria-expanded', 'false');
+    if (returnFocus) {
+      try {
+        quickToggleEl.focus({ preventScroll: true });
+      } catch (error) {
+        quickToggleEl.focus();
+      }
+    }
+  }
+
+  function toggleQuickBar() {
+    if (!quickToolbarEl) return;
+    if (quickToolbarEl.hidden) openQuickBar();
+    else closeQuickBar(true);
+  }
+
+  function runQuickPlayAction(kind) {
+    if (!initialized || !playState || !stageState || !PetPlay) return null;
+    syncPlayEnvironment();
+    let result = null;
+    if (kind === 'toy') {
+      result = PetPlay.throwToy(playState, stageState, {});
+    } else if (kind === 'purr') {
+      result = PetPlay.startPurr(playState, stageState, { autoDuration: 1.8 });
+    } else if (kind === 'nuzzle') {
+      result = PetPlay.startNuzzle(playState, stageState, {});
+    } else if (kind === 'gift') {
+      if (playState.gift && playState.gift.phase === 'placed') {
+        result = PetPlay.openGiftOnDesk(playState, stageState, {});
+      } else {
+        result = PetPlay.startGiftDelivery(playState, stageState, {});
+      }
+    }
+    if (result && result.events) handlePlayEvents(result.events);
+    if (result && result.ok) closeQuickBar(true);
+    requestRender();
+    return result;
+  }
+
+  function gestureContext() {
+    const bodyMode = readBodyMode();
+    const bodyStatus = readBodyStatus();
+    return {
+      play: playState,
+      focusRestrained: bodyMode === 'focus' && bodyStatus === 'running',
+      longBreak: bodyMode === 'longBreak',
+      reducedMotion: reducedMotion,
+      levelIndex: currentLevelIndex(),
+      toyExists: !!(playState && playState.toy),
+      giftPlaced: !!(playState && playState.gift && playState.gift.phase === 'placed'),
+      hasReaction: !!(stageState && stageState.reaction),
+      stageWidth: playState ? playState.stageWidth : 120,
+      minX: playState ? playState.minX : 14,
+      maxX: playState ? playState.maxX : 82,
+    };
+  }
+
+  function pointerLogicalPoint(event) {
+    if (!canvasEl || !Pixels) return { lx: 0, ly: 0 };
+    const rect = canvasEl.getBoundingClientRect();
+    const width = rect.width || 1;
+    const height = rect.height || 1;
+    const lx = ((event.clientX - rect.left) / width) * logicalWidth - stageOffset;
+    const ly = ((event.clientY - rect.top) / height) * Pixels.STAGE_LOGICAL_HEIGHT;
+    return { lx: lx, ly: ly };
+  }
+
+  function playHitTest(lx, ly) {
+    if (!playState || !stageState || !PetPlay) return 'desk';
+    if (playState.toy) {
+      const toy = playState.toy;
+      if (lx >= toy.x - 4 && lx <= toy.x + 14 && ly >= toy.y - 4 && ly <= toy.y + 14) return 'toy';
+    }
+    if (playState.gift && playState.gift.phase === 'placed') {
+      const gift = playState.gift;
+      if (lx >= gift.x - 4 && lx <= gift.x + 14 && ly >= gift.y - 4 && ly <= gift.y + 12) return 'gift';
+    }
+    const rx = lx - stageState.x;
+    const ry = ly - stageState.y;
+    if (rx >= -2 && rx <= 26 && ry >= -2 && ry <= 25) {
+      const localX = stageState.facing < 0 ? 24 - rx : rx;
+      const part = PetPlay.getPartAt(currentSpecies, localX, ry);
+      return part || 'tailOrPaw';
+    }
+    return 'desk';
+  }
+
+  function addDraggingState(event) {
+    if (!avatarBtn) return;
+    avatarBtn.classList.add('is-dragging');
+    if (event && typeof event.pointerId === 'number' && typeof avatarBtn.setPointerCapture === 'function') {
+      try {
+        avatarBtn.setPointerCapture(event.pointerId);
+      } catch (error) {
+        /* 忽略 */
+      }
+    }
+  }
+
+  function removeDraggingState(event) {
+    if (avatarBtn) {
+      avatarBtn.classList.remove('is-dragging');
+      if (
+        event &&
+        typeof event.pointerId === 'number' &&
+        typeof avatarBtn.hasPointerCapture === 'function' &&
+        typeof avatarBtn.releasePointerCapture === 'function'
+      ) {
+        try {
+          if (avatarBtn.hasPointerCapture(event.pointerId)) {
+            avatarBtn.releasePointerCapture(event.pointerId);
+          }
+        } catch (error) {
+          /* 忽略 */
+        }
+      }
+    }
+    activePointerId = null;
+  }
+
+  function processPlayActions(actions, event) {
+    if (!actions || !actions.length || !playState || !stageState || !PetPlay) return;
+    syncPlayEnvironment();
+    for (let i = 0; i < actions.length; i += 1) {
+      const action = actions[i];
+      if (!action || !action.type) continue;
+      if (action.type === 'headTap') {
+        handlePetClick();
+      } else if (action.type === 'bellyPoke') {
+        const res = PetPlay.startTickle(playState, stageState, {});
+        handlePlayEvents(res.events);
+      } else if (action.type === 'tailPoke') {
+        const res = PetPlay.startWagReaction(playState, stageState, {});
+        handlePlayEvents(res.events);
+      } else if (action.type === 'nuzzle') {
+        const res = PetPlay.startNuzzle(playState, stageState, {});
+        handlePlayEvents(res.events);
+      } else if (action.type === 'openGift') {
+        const res = PetPlay.openGiftOnDesk(playState, stageState, {});
+        handlePlayEvents(res.events);
+      } else if (action.type === 'toyTap') {
+        if (playState.toy && !reducedMotion) {
+          playState.toy.vy = -58;
+          playState.toy.vx = (stageState.x < playState.toy.x ? -1 : 1) * 52;
+          playState.toy.resting = false;
+          playState.toy.bats = 0;
+          playState.toy.aiPhase = 'notice';
+          playState.toy.aiTimer = 0.18;
+          playSoundVariant({ variant: 'toyBounce' });
+        }
+      } else if (action.type === 'deskSummon') {
+        if (stageState.ambientAction === 'longBreak' || readBodyMode() === 'longBreak') {
+          sayPlayKey('sleepBlock');
+          showPlayEmote('zzz', 1.2);
+        } else if (!stageState.reaction) {
+          playState.ambient = null;
+          playState.hoverLook = null;
+          playState.reaction = null;
+          playState.purr = null;
+          const started = Pixels.commandWalkTo(stageState, action.lx);
+          if (started) requestRender();
+        }
+      } else if (action.type === 'deskNoop') {
+        /* 修复 V1：反应进行中点击空白桌面不再误回退摸头 */
+      } else if (action.type === 'liftStart') {
+        const events = [];
+        const ok = PetPlay.startLift(playState, stageState, action.lx, action.ly, events);
+        if (ok) {
+          handlePlayEvents(events);
+          addDraggingState(event);
+        }
+      } else if (action.type === 'liftMove') {
+        PetPlay.moveLift(playState, stageState, action.lx, action.ly);
+      } else if (action.type === 'liftDrop') {
+        const events = [];
+        PetPlay.dropLift(playState, stageState, events);
+        handlePlayEvents(events);
+        removeDraggingState(event);
+      } else if (action.type === 'toyDragStart') {
+        if (playState.toy) {
+          playState.toy.dragging = true;
+          playState.toy.resting = false;
+          playState.toy.vx = 0;
+          playState.toy.vy = 0;
+        }
+        addDraggingState(event);
+      } else if (action.type === 'toyDragMove') {
+        if (playState.toy) {
+          playState.toy.dragging = true;
+          playState.toy.resting = false;
+          playState.toy.vx = 0;
+          playState.toy.vy = 0;
+          playState.toy.x = action.x;
+          playState.toy.y = action.y;
+        }
+      } else if (action.type === 'toyThrow') {
+        if (playState.toy) {
+          playState.toy.dragging = false;
+          playState.toy.vx = action.vx;
+          playState.toy.vy = action.vy;
+          playState.toy.bats = 0;
+          playState.toy.aiPhase = 'notice';
+          playState.toy.aiTimer = 0.16;
+          playState.toy.resting = false;
+          playSoundVariant({ variant: 'toyBounce' });
+        }
+        removeDraggingState(event);
+      } else if (action.type === 'toyDragCancel') {
+        if (playState.toy) {
+          playState.toy.dragging = false;
+          playState.toy.vx = 0;
+          playState.toy.vy = 0;
+          playState.toy.resting = true;
+        }
+        removeDraggingState(event);
+      } else if (action.type === 'purrStart') {
+        const res = PetPlay.startPurr(playState, stageState, {
+          autoDuration: action.autoDuration || 0,
+        });
+        handlePlayEvents(res.events);
+      } else if (action.type === 'purrEnd') {
+        if (playState.purr) {
+          const ev = PetPlay.endPurr(playState, stageState, {});
+          handlePlayEvents(ev);
+        }
+      } else if (action.type === 'blocked') {
+        handlePlayBlocked(action);
+      }
+    }
+    requestRender();
+  }
+
+  function cancelPointerGesture() {
+    if (!playState || !PetPlay) return;
+    if (pointerHoldTimer) {
+      window.clearTimeout(pointerHoldTimer);
+      pointerHoldTimer = null;
+    }
+    if (!playState.gesture || !playState.gesture.active) return;
+    const res = PetPlay.stepPointerGesture(
+      playState.gesture,
+      { type: 'cancel', pointerId: activePointerId, lx: 0, ly: 0, nowMs: nowMs() },
+      gestureContext()
+    );
+    playState.gesture = res.state;
+    removeDraggingState(null);
+    processPlayActions(res.actions, null);
+  }
+
+  function stepPlaySlice(dtMs) {
+    if (!playState || !stageState || !PetPlay) return;
+    const events = PetPlay.stepPlayState(playState, dtMs, { stage: stageState }, undefined);
+    if (events && events.length) handlePlayEvents(events);
+  }
+
+  function performPetLongPress(autoDuration) {
+    if (!initialized || !stageState || !playState || !PetPlay) {
+      return { ok: false, reactionType: null, line: null };
+    }
+    syncPlayEnvironment();
+    const res = PetPlay.startPurr(playState, stageState, {
+      autoDuration: typeof autoDuration === 'number' && autoDuration > 0 ? autoDuration : 1.5,
+    });
+    if (res.events) handlePlayEvents(res.events);
+    requestRender();
+    return {
+      ok: !!res.ok,
+      reason: res.reason || null,
+      reactionType: res.ok ? 'purr' : null,
+      line: currentSpeech && currentSpeech.text ? currentSpeech.text : null,
+    };
+  }
+
+  function maybeTriggerReunion() {
+    if (!initialized || !playState || !stageState || !PetPlay || reunionChecked) return false;
+    if (activeReaction) return false;
+    if (currentLevelIndex() < 4) return false;
+    ensurePlayStorage();
+    const now = Date.now();
+    if (!PetPlay.shouldTriggerReunion(playStorageState, now)) {
+      reunionChecked = true;
+      return false;
+    }
+    syncPlayEnvironment();
+    const res = PetPlay.startWelcome(playState, stageState, {});
+    if (!res.ok) return false;
+    playStorageState = PetPlay.recordReunion(playStorageState, now);
+    persistPlayStorage();
+    reunionChecked = true;
+    handlePlayEvents(res.events);
+    requestRender();
+    return true;
+  }
+
+  function getPlaySnapshot() {
+    if (!playState || !stageState || !PetPlay) return null;
+    return {
+      species: currentSpecies,
+      levelIndex: currentLevelIndex(),
+      mode: stageState.mode,
+      status: readBodyStatus(),
+      reducedMotion: reducedMotion,
+      time: playState.time,
+      focusCount: currentFocusCount,
+      emote: playState.emote
+        ? { key: playState.emote.key, left: playState.emote.left, duration: playState.emote.duration }
+        : null,
+      reaction: playState.reaction
+        ? {
+            type: playState.reaction.type,
+            left: playState.reaction.left,
+            duration: playState.reaction.duration,
+          }
+        : null,
+      purr: playState.purr ? { active: true, time: playState.purr.time } : null,
+      ambient: playState.ambient ? { type: playState.ambient.type, left: playState.ambient.left } : null,
+      toy: playState.toy
+        ? {
+            id: playState.toy.id,
+            x: playState.toy.x,
+            y: playState.toy.y,
+            resting: !!playState.toy.resting,
+            aiPhase: playState.toy.aiPhase,
+            dragging: !!playState.toy.dragging,
+          }
+        : null,
+      gift: playState.gift
+        ? { phase: playState.gift.phase, x: playState.gift.x, y: playState.gift.y }
+        : null,
+      lifted: !!playState.lifted,
+      dropping: !!playState.dropping,
+      overlayPose: playState.overlayPose || null,
+      overlayY: typeof playState.overlayY === 'number' ? playState.overlayY : null,
+      facing: stageState.facing,
+      stageWidth: stageState.stageWidth,
+      petX: stageState.x,
+      petY: stageState.y,
+      speech: currentSpeech && currentSpeech.text ? currentSpeech.text : null,
+    };
+  }
+
+  function bindQuickBarEvents() {
+    function bindActivation(el, handler) {
+      if (!el) return;
+      el.addEventListener('click', function (event) {
+        if (event && event.preventDefault) event.preventDefault();
+        handler();
+      });
+      el.addEventListener('keydown', function (event) {
+        if (!isActivationKey(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) handler();
+      });
+    }
+
+    bindActivation(quickToggleEl, function () {
+      toggleQuickBar();
+    });
+    Object.keys(quickButtonEls).forEach(function (kind) {
+      bindActivation(quickButtonEls[kind], function () {
+        runQuickPlayAction(kind);
+      });
+    });
+    if (quickToolbarEl) {
+      quickToolbarEl.addEventListener('keydown', function (event) {
+        const key = event.key;
+        if (key === 'Escape' || key === 'Esc') {
+          event.preventDefault();
+          event.stopPropagation();
+          closeQuickBar(true);
+          return;
+        }
+        if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'ArrowUp' && key !== 'ArrowDown') {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        const buttons = Array.prototype.slice.call(
+          quickToolbarEl.querySelectorAll('.pet-quick-btn')
+        );
+        if (!buttons.length) return;
+        let idx = buttons.indexOf(document.activeElement);
+        if (idx === -1) idx = 0;
+        const step = key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 1;
+        const next = buttons[(idx + step + buttons.length) % buttons.length];
+        if (next) {
+          try {
+            next.focus({ preventScroll: true });
+          } catch (error) {
+            next.focus();
+          }
+        }
+      });
+    }
+    if (fortuneCloseEl) {
+      bindActivation(fortuneCloseEl, function () {
+        hideFortuneCard(true);
+      });
+    }
+    if (quickCornerEl) {
+      quickCornerEl.addEventListener('contextmenu', function (event) {
+        event.preventDefault();
+      });
+    }
   }
 
   /* ======================================================================
@@ -306,6 +1020,9 @@
     stageOffset = Math.floor((renderWidth - stateWidth) / 2);
     if (canvasCtx) canvasCtx.imageSmoothingEnabled = false;
     if (stageState) Pixels.resizePixelStage(stageState, stateWidth);
+    if (playState && PetPlay) {
+      syncPlayEnvironment();
+    }
     needsResize = false;
   }
 
@@ -376,7 +1093,8 @@
     ctx.fillRect(x + 1, y + 1, 1, 1);
   }
 
-  function drawDeskDecor(ctx, width, theme, state, offset) {
+  function drawDeskDecor(ctx, width, theme, state, offset, focusCount) {
+    const focusDone = typeof focusCount === 'number' && isFinite(focusCount) ? Math.max(0, Math.floor(focusCount)) : 0;
     /* 左侧迷你盆栽 */
     ctx.fillStyle = theme.leaf;
     ctx.fillRect(6, 19, 2, 1);
@@ -390,6 +1108,33 @@
     ctx.fillStyle = theme.potRim;
     ctx.fillRect(4, 23, 6, 1);
 
+    /* D1 专注纪念物：只读 focusCompletedCount，零新经济 */
+    if (focusDone >= 1) {
+      ctx.fillStyle = '#F4979C';
+      ctx.fillRect(6, 18, 2, 1);
+      ctx.fillStyle = '#FFF7D6';
+      ctx.fillRect(7, 17, 1, 1);
+    }
+    if (focusDone >= 5) {
+      ctx.fillStyle = '#5A392B';
+      ctx.fillRect(23, 12, 4, 4);
+      ctx.fillStyle = '#E8F4FA';
+      ctx.fillRect(24, 13, 2, 2);
+      ctx.fillStyle = '#F6C453';
+      ctx.fillRect(24, 14, 2, 1);
+      ctx.fillStyle = '#C97A57';
+      ctx.fillRect(24, 11, 2, 1);
+    }
+    if (focusDone >= 25) {
+      const tw = state.reducedMotion ? 0 : Math.floor(state.time * 2) % 2;
+      ctx.fillStyle = '#E5B977';
+      ctx.fillRect(14, 4, 1, 3);
+      ctx.fillRect(24, 4, 1, 2);
+      ctx.fillStyle = tw === 0 ? '#F6C453' : '#FFF3B8';
+      ctx.fillRect(14, 7, 1, 1);
+      ctx.fillRect(24, 6, 1, 1);
+    }
+
     /* 右侧迷你书堆 */
     const bx = width - 17;
     ctx.fillStyle = theme.book2;
@@ -402,6 +1147,17 @@
     ctx.fillRect(bx + 1, 25, 10, 1);
     ctx.fillStyle = theme.edge;
     ctx.fillRect(bx, 27, 12, 1);
+
+    if (focusDone >= 10) {
+      const tx = bx - 7;
+      ctx.fillStyle = '#5A392B';
+      ctx.fillRect(tx + 1, 26, 4, 2);
+      ctx.fillStyle = '#F6C453';
+      ctx.fillRect(tx + 1, 22, 4, 3);
+      ctx.fillRect(tx + 2, 25, 2, 1);
+      ctx.fillStyle = '#FFF3B8';
+      ctx.fillRect(tx + 2, 22, 1, 2);
+    }
 
     /* 专注态专属像素小书（企鹅戴耳机，无需桌面书） */
     if (state.ambientAction === 'focus' && state.species !== 'penguin') {
@@ -427,16 +1183,47 @@
     ctx.fillRect(x, 29, width, 2);
   }
 
+  function drawPlayToyLayer(ctx, state) {
+    if (!playState || !playState.toy || !PetPlay || typeof PetPlay.drawPixelGrid !== 'function') return;
+    const toy = playState.toy;
+    const def = typeof PetPlay.getToy === 'function' ? PetPlay.getToy(toy.id) : null;
+    if (!def) return;
+    const tx = Math.round(toy.x) + stageOffset;
+    const ty = Math.round(toy.y);
+    const lift = Math.max(0, (PetPlay.TOY_REST_Y || 19) - toy.y);
+    const shadowW = Math.max(4, Math.round(8 - lift * 0.35));
+    ctx.fillStyle = 'rgba(90, 57, 43, 0.16)';
+    ctx.fillRect(tx + Math.floor((10 - shadowW) / 2), 29, shadowW, 1);
+    PetPlay.drawPixelGrid(ctx, def.grid, tx, ty, def.palette);
+  }
+
+  function drawPlayGiftLayer(ctx, state) {
+    if (!playState || !playState.gift || !PetPlay || typeof PetPlay.drawPixelGrid !== 'function') return;
+    const gift = playState.gift;
+    if (gift.phase !== 'placed' && gift.phase !== 'carry') return;
+    const def = typeof PetPlay.getGiftForSpecies === 'function' ? PetPlay.getGiftForSpecies(currentSpecies) : null;
+    if (!def) return;
+    const gx = Math.round(gift.x) + stageOffset;
+    const gy = Math.round(gift.y);
+    if (gift.phase === 'placed') {
+      ctx.fillStyle = 'rgba(90, 57, 43, 0.16)';
+      ctx.fillRect(gx + 1, 29, 8, 1);
+    }
+    PetPlay.drawPixelGrid(ctx, def.grid, gx, gy, def.palette);
+  }
+
   function drawPetAndAccessories(ctx, state) {
     const species = Pixels.PALETTES[state.species] ? state.species : 'cat';
     const hasFrame =
-      Pixels.FRAMES[species] && Pixels.FRAMES[species][state.pose]
-        ? true
-        : Pixels.EXTRA_FRAMES &&
-          Pixels.EXTRA_FRAMES[species] &&
-          Pixels.EXTRA_FRAMES[species][state.pose]
+      typeof Pixels.hasPoseFrame === 'function'
+        ? Pixels.hasPoseFrame(species, state.pose)
+        : Pixels.FRAMES[species] && Pixels.FRAMES[species][state.pose]
           ? true
-          : false;
+          : Pixels.EXTRA_FRAMES &&
+            Pixels.EXTRA_FRAMES[species] &&
+            Pixels.EXTRA_FRAMES[species][state.pose]
+            ? true
+            : false;
     const pose = hasFrame ? state.pose : 'stand';
     const ox = Math.round(state.x) + stageOffset;
     const oy = Math.round(state.y);
@@ -618,10 +1405,14 @@
     ctx.fillRect(0, 29, width, 1);
 
     /* 3-4. 固定小摆件与专注小书 */
-    drawDeskDecor(ctx, width, theme, stageState, stageOffset);
+    drawDeskDecor(ctx, width, theme, stageState, stageOffset, currentFocusCount);
 
     /* 5. 接地投影 */
     drawShadow(ctx, stageState);
+
+    /* 5.1 V2 书桌玩具与 Lv.4 小礼物 */
+    drawPlayToyLayer(ctx, stageState);
+    drawPlayGiftLayer(ctx, stageState);
 
     /* 6. 精灵本体 + 4 档好感配饰 */
     drawPetAndAccessories(ctx, stageState);
@@ -631,6 +1422,19 @@
 
     /* 8. 粒子层 */
     drawParticleLayer(ctx, stageState);
+
+    /* 9. V2 10×10 像素表情气泡（顶层，零 DOM/零布局高度） */
+    if (
+      playState &&
+      playState.emote &&
+      PetPlay &&
+      typeof PetPlay.drawEmoteBubble === 'function'
+    ) {
+      PetPlay.drawEmoteBubble(ctx, playState.emote, stageState.x, stageState.y, stageOffset, width, {
+        reducedMotion: stageState.reducedMotion || reducedMotion,
+        time: stageState.time,
+      });
+    }
 
     ctx.globalAlpha = 1;
   }
@@ -664,11 +1468,13 @@
     if (!isFinite(dt) || dt < 0) dt = 16;
     if (dt > 200) dt = 200;
     if (stageState && Pixels) {
+      syncPlayEnvironment();
       /* 拆分补帧：stepPixelStage 单步上限 50ms，低帧率下仍按真实时间推进 */
       let remaining = dt;
       while (remaining > 0.001) {
         const slice = Math.min(50, remaining);
         Pixels.stepPixelStage(stageState, slice);
+        stepPlaySlice(slice);
         remaining -= slice;
       }
       handleStageCue();
@@ -713,6 +1519,7 @@
   function getStageSnapshot() {
     const bodyState = readBodyState();
     const mods = currentModifiers || Core.normalizeModifiers(null);
+    const playReaction = playState && playState.reaction ? playState.reaction.type : null;
     return {
       species: currentSpecies,
       modifiers: {
@@ -724,7 +1531,8 @@
       },
       ambientAction: bodyState.action,
       ambientLabel: bodyState.label,
-      activeReaction: activeReaction ? activeReaction.type : null,
+      activeReaction: activeReaction ? activeReaction.type : playReaction,
+      play: getPlaySnapshot(),
       stage: getStageInfo(),
     };
   }
@@ -742,8 +1550,10 @@
 
   function requestRender() {
     if (!initialized || !stageState || !Pixels) return;
+    if (PetPlay && playState) syncPlayEnvironment();
     if (reducedMotion || isDocumentHidden()) {
       Pixels.stepPixelStage(stageState, 1);
+      stepPlaySlice(1);
       if (!isDocumentHidden()) renderStage();
       return;
     }
@@ -757,7 +1567,11 @@
     }
     if (reducedMotion) {
       stopLoop();
-      if (stageState && Pixels) Pixels.stepPixelStage(stageState, 1);
+      if (stageState && Pixels) {
+        syncPlayEnvironment();
+        Pixels.stepPixelStage(stageState, 1);
+        stepPlaySlice(1);
+      }
       renderStage();
     } else {
       lastTs = null;
@@ -769,6 +1583,12 @@
     if (!initialized) return;
     if (isDocumentHidden()) {
       stopLoop();
+      if (PetPlay && playState) {
+        cancelPointerGesture();
+        ensurePlayStorage();
+        playStorageState = PetPlay.updateLastSeen(playStorageState, Date.now());
+        persistPlayStorage();
+      }
     } else {
       lastTs = null;
       if (reducedMotion) {
@@ -846,6 +1666,8 @@
     avatarBtn.style.setProperty('--pet-hop', (5 * safe.actionBoost).toFixed(2) + 'px');
     avatarBtn.style.setProperty('--pet-lift', (3 * safe.actionBoost).toFixed(2) + 'px');
     syncStageModifiers(safe);
+    syncPlayEnvironment();
+    syncQuickBarState();
     requestRender();
   }
 
@@ -886,10 +1708,25 @@
       '<p class="pet-bubble is-empty" id="pet-bubble" data-testid="pet-bubble" role="status" aria-live="polite" aria-atomic="true"></p>' +
       '<span class="pet-ambient-label" id="pet-ambient-label"></span>' +
       '</div>' +
+      '<div class="pet-desk-shell" id="pet-desk-shell">' +
       '<button type="button" class="pet-avatar-btn pet-desk-btn" id="pet-avatar-btn" data-testid="pet-avatar-btn" aria-label="" title="">' +
       '<canvas class="pet-pixel-canvas" id="pet-pixel-canvas" aria-hidden="true"></canvas>' +
       '<span class="pet-combo-chip" id="pet-combo-chip" data-testid="pet-combo-chip" aria-hidden="true"></span>' +
-      '</button>';
+      '</button>' +
+      '<div class="pet-quick-corner" id="pet-quick-corner">' +
+      '<div class="pet-quick-toolbar" id="pet-quick-toolbar" data-testid="pet-quick-toolbar" role="toolbar" aria-label="快捷互动" hidden>' +
+      '<button type="button" class="pet-quick-btn" id="pet-quick-toy" data-testid="pet-quick-toy" aria-label="丢玩具" title="丢玩具">🧶 玩具</button>' +
+      '<button type="button" class="pet-quick-btn" id="pet-quick-purr" data-testid="pet-quick-purr" aria-label="撸毛" title="撸毛">✋ 撸毛</button>' +
+      '<button type="button" class="pet-quick-btn" id="pet-quick-nuzzle" data-testid="pet-quick-nuzzle" aria-label="贴贴" title="贴贴">💕 贴贴</button>' +
+      '<button type="button" class="pet-quick-btn" id="pet-quick-gift" data-testid="pet-quick-gift" aria-label="礼物" title="礼物">🎁 礼物</button>' +
+      '</div>' +
+      '<button type="button" class="pet-quick-toggle" id="pet-quick-toggle" data-testid="pet-quick-toggle" aria-expanded="false" aria-controls="pet-quick-toolbar" aria-label="展开快捷互动" title="展开快捷互动">🐾</button>' +
+      '</div>' +
+      '<div class="pet-fortune-card" id="pet-fortune-card" data-testid="pet-fortune-card" role="status" hidden>' +
+      '<span class="pet-fortune-text" id="pet-fortune-text"></span>' +
+      '<button type="button" class="pet-fortune-close" id="pet-fortune-close" data-testid="pet-fortune-close" aria-label="收起幸运纸条" title="收起幸运纸条">×</button>' +
+      '</div>' +
+      '</div>';
     avatarBtn = document.getElementById('pet-avatar-btn');
     canvasEl = document.getElementById('pet-pixel-canvas');
     canvasCtx = canvasEl && typeof canvasEl.getContext === 'function' ? canvasEl.getContext('2d') : null;
@@ -898,6 +1735,18 @@
     switcherName = document.getElementById('pet-switcher-name');
     ambientLabelEl = document.getElementById('pet-ambient-label');
     bubbleEl = document.getElementById('pet-bubble');
+    quickCornerEl = document.getElementById('pet-quick-corner');
+    quickToolbarEl = document.getElementById('pet-quick-toolbar');
+    quickToggleEl = document.getElementById('pet-quick-toggle');
+    quickButtonEls = {
+      toy: document.getElementById('pet-quick-toy'),
+      purr: document.getElementById('pet-quick-purr'),
+      nuzzle: document.getElementById('pet-quick-nuzzle'),
+      gift: document.getElementById('pet-quick-gift'),
+    };
+    fortuneCardEl = document.getElementById('pet-fortune-card');
+    fortuneTextEl = document.getElementById('pet-fortune-text');
+    fortuneCloseEl = document.getElementById('pet-fortune-close');
   }
 
   function buildPickerMarkup() {
@@ -1173,6 +2022,7 @@
     const bodyState = readBodyState();
     syncStageEnvironment();
     applyAmbientActionClass(bodyState.action);
+    maybeTriggerReunion();
     requestRender();
   }
 
@@ -1203,6 +2053,9 @@
       window.clearTimeout(activeReaction.timer);
     }
 
+    if (PetPlay && playState && typeof interruptPlayForCoreReaction === 'function') {
+      interruptPlayForCoreReaction();
+    }
     removeActionClasses();
     avatarBtn.removeAttribute('data-reaction');
     const effectiveModifiers = mergePayloadModifiers(currentModifiers, safePayload);
@@ -1267,6 +2120,10 @@
       } else {
         renderModifiers(currentModifiers);
       }
+      syncFocusCountFromBond();
+      syncPlayEnvironment();
+      syncQuickBarState();
+      if (!activeReaction) maybeTriggerReunion();
     }
     return {
       tier: currentModifiers.tier,
@@ -1326,10 +2183,24 @@
     clearSpeech();
     resetPetCombo();
     resetStageTransient();
+    if (playState && PetPlay) {
+      const playEvents = [];
+      PetPlay.clearPlayEntities(playState, stageState, playEvents);
+      handlePlayEvents(playEvents);
+      playState.gesture = PetPlay.createPointerState();
+      playState.emote = null;
+      playState.ambientTimer = PetPlay.AMBIENT_INITIAL;
+      playState.giftTimer = PetPlay.GIFT_IDLE_SECONDS;
+      playState.lastGiftTime = -PetPlay.GIFT_COOLDOWN_MS / 1000;
+    }
+    reunionChecked = false;
+    syncFocusCountFromBond();
     syncStageSpecies();
     syncStageEnvironment();
+    syncPlayEnvironment();
     updateSpeciesUI();
     renderModifiers(currentModifiers);
+    syncQuickBarState();
     requestRender();
     startReactionInternal('greet', null, { suppressSpeech: false });
 
@@ -1433,6 +2304,10 @@
       handlePetClick();
       return;
     }
+    if (hasPointerEvents) {
+      /* 真实指针事件由 Pointer Events 统一消歧处理，避免重复触发 */
+      return;
+    }
     const clickX = clickLogicalX(event.clientX);
     const center = stageState.x + 12;
     if (Math.abs(clickX - center) <= 22) {
@@ -1443,11 +2318,10 @@
       say('嘘…正在香甜补觉呢，等长休结束再玩吧~', { priority: 'normal', durationMs: 2600 });
       return;
     }
+    if (stageState.reaction) return;
     const started = Pixels.commandWalkTo(stageState, clickX);
     if (started) {
       requestRender();
-    } else {
-      handlePetClick();
     }
   }
 
@@ -1584,20 +2458,190 @@
   }
 
   function handleDocumentClick(event) {
-    if (!pickerOpen) return;
     const target = event.target;
-    if (pickerEl && target && pickerEl.contains(target)) return;
-    if (switcherTrigger && target && switcherTrigger.contains(target)) return;
-    closePicker(false);
+    if (pickerOpen) {
+      if (
+        !(pickerEl && target && pickerEl.contains(target)) &&
+        !(switcherTrigger && target && switcherTrigger.contains(target))
+      ) {
+        closePicker(false);
+      }
+    }
+    if (quickToolbarEl && !quickToolbarEl.hidden && quickCornerEl && !quickCornerEl.contains(target)) {
+      closeQuickBar(false);
+    }
   }
 
   function handleDocumentKeyDown(event) {
-    if (!pickerOpen) return;
     if (event.key === 'Escape' || event.key === 'Esc') {
-      event.preventDefault();
-      event.stopPropagation();
-      closePicker(true);
+      if (pickerOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        closePicker(true);
+        return;
+      }
+      if (quickToolbarEl && !quickToolbarEl.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeQuickBar(true);
+        return;
+      }
+      if (fortuneCardEl && !fortuneCardEl.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        hideFortuneCard(true);
+      }
     }
+  }
+
+  function bindPointerEvents() {
+    if (!avatarBtn) return;
+    hasPointerEvents = typeof window !== 'undefined' && 'PointerEvent' in window;
+    if (!hasPointerEvents) return;
+    avatarBtn.addEventListener('contextmenu', function (event) {
+      event.preventDefault();
+    });
+    avatarBtn.addEventListener('pointerdown', function (event) {
+      if (!initialized || !playState || !stageState || !PetPlay) return;
+      if (event.isPrimary === false) return;
+      if (event.pointerType === 'mouse' && typeof event.button === 'number' && event.button !== 0) {
+        return;
+      }
+      syncPlayEnvironment();
+      try {
+        if (AudioFx && typeof AudioFx.unlockAudio === 'function') AudioFx.unlockAudio();
+      } catch (error) {
+        /* 忽略 */
+      }
+      const pt = pointerLogicalPoint(event);
+      const hit = playHitTest(pt.lx, pt.ly);
+      const now = nowMs();
+      const res = PetPlay.stepPointerGesture(
+        playState.gesture,
+        {
+          type: 'down',
+          pointerId: event.pointerId,
+          isPrimary: event.isPrimary !== false,
+          pointerType: event.pointerType,
+          button: event.button,
+          lx: pt.lx,
+          ly: pt.ly,
+          nowMs: now,
+          hit: hit,
+        },
+        gestureContext()
+      );
+      playState.gesture = res.state;
+      activePointerId = event.pointerId;
+      processPlayActions(res.actions, event);
+      if (pointerHoldTimer) window.clearTimeout(pointerHoldTimer);
+      pointerHoldTimer = window.setTimeout(function () {
+        pointerHoldTimer = null;
+        if (!initialized || !playState || !stageState || !PetPlay) return;
+        if (!playState.gesture || !playState.gesture.active) return;
+        const holdRes = PetPlay.stepPointerGesture(
+          playState.gesture,
+          { type: 'hold', pointerId: activePointerId, nowMs: nowMs() },
+          gestureContext()
+        );
+        playState.gesture = holdRes.state;
+        processPlayActions(holdRes.actions, null);
+      }, PetPlay.LONG_PRESS_MS + 10);
+    });
+    function handleMove(event) {
+      if (!initialized || !playState || !stageState || !PetPlay) return;
+      const pt = pointerLogicalPoint(event);
+      if (!playState.gesture || !playState.gesture.active) {
+        if (event.pointerType === 'mouse') {
+          const now = nowMs();
+          if (now - lastHoverMoveAt >= 80) {
+            lastHoverMoveAt = now;
+            const bodyState = readBodyState();
+            if (
+              bodyState.action !== 'focus' &&
+              bodyState.action !== 'longBreak' &&
+              !reducedMotion &&
+              !playState.toy &&
+              !playState.reaction &&
+              !playState.purr &&
+              !stageState.reaction
+            ) {
+              const dx = pt.lx - (stageState.x + 12);
+              if (Math.abs(dx) > 14) {
+                playState.hoverLook = {
+                  dir: dx > 0 ? 1 : -1,
+                  left: PetPlay.HOVER_LOOK_SECONDS,
+                };
+                requestRender();
+              }
+            }
+          }
+        }
+        return;
+      }
+      if (event.pointerId !== activePointerId) return;
+      const res = PetPlay.stepPointerGesture(
+        playState.gesture,
+        {
+          type: 'move',
+          pointerId: event.pointerId,
+          lx: pt.lx,
+          ly: pt.ly,
+          nowMs: nowMs(),
+        },
+        gestureContext()
+      );
+      playState.gesture = res.state;
+      processPlayActions(res.actions, event);
+    }
+    avatarBtn.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointermove', function (event) {
+      if (!playState || !playState.gesture || !playState.gesture.active) return;
+      if (event.target === avatarBtn) return;
+      handleMove(event);
+    });
+    function finishPointer(event, cancelled) {
+      if (!initialized || !playState || !stageState || !PetPlay) return;
+      if (pointerHoldTimer) {
+        window.clearTimeout(pointerHoldTimer);
+        pointerHoldTimer = null;
+      }
+      if (!playState.gesture || !playState.gesture.active) return;
+      if (event && typeof event.pointerId === 'number' && event.pointerId !== activePointerId) return;
+      const pt = event ? pointerLogicalPoint(event) : { lx: 0, ly: 0 };
+      const res = PetPlay.stepPointerGesture(
+        playState.gesture,
+        {
+          type: cancelled ? 'cancel' : 'up',
+          pointerId: event ? event.pointerId : activePointerId,
+          lx: pt.lx,
+          ly: pt.ly,
+          nowMs: nowMs(),
+        },
+        gestureContext()
+      );
+      playState.gesture = res.state;
+      removeDraggingState(event);
+      processPlayActions(res.actions, event);
+      lastPointerHandledAt = Date.now();
+    }
+    avatarBtn.addEventListener('pointerup', function (event) {
+      finishPointer(event, false);
+    });
+    avatarBtn.addEventListener('pointercancel', function (event) {
+      finishPointer(event, true);
+    });
+    window.addEventListener('pointerup', function (event) {
+      if (!playState || !playState.gesture || !playState.gesture.active) return;
+      finishPointer(event, false);
+    });
+    window.addEventListener('pointercancel', function (event) {
+      if (!playState || !playState.gesture || !playState.gesture.active) return;
+      finishPointer(event, true);
+    });
+    window.addEventListener('blur', function () {
+      cancelPointerGesture();
+    });
   }
 
   function bindEvents() {
@@ -1608,6 +2652,8 @@
       if (!event.repeat) handlePetClick();
     });
     avatarBtn.addEventListener('click', handleStageClick);
+    bindPointerEvents();
+    bindQuickBarEvents();
 
     switcherTrigger.addEventListener('keydown', function (event) {
       if (isActivationKey(event)) {
@@ -1663,8 +2709,30 @@
     document.addEventListener('click', handleDocumentClick);
     document.addEventListener('keydown', handleDocumentKeyDown);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('bond:changed', function (event) {
+      if (!initialized) return;
+      syncFocusCountFromBond();
+      syncPlayEnvironment();
+      syncQuickBarState();
+      const detail = event && event.detail && typeof event.detail === 'object' ? event.detail : null;
+      if (detail && detail.lastEvent && detail.lastEvent.type === 'focusComplete' && playState) {
+        if (currentLevelIndex() >= 3 && !playState.gift && !playState.toy) {
+          playState.giftTimer = Math.min(playState.giftTimer, 1.0);
+        }
+      }
+      if (!activeReaction) maybeTriggerReunion();
+      requestRender();
+    });
     window.addEventListener('pagehide', function () {
       closePicker(false);
+      closeQuickBar(false);
+      hideFortuneCard(false);
+      cancelPointerGesture();
+      if (PetPlay && playState) {
+        ensurePlayStorage();
+        playStorageState = PetPlay.updateLastSeen(playStorageState, Date.now());
+        persistPlayStorage();
+      }
       stopLoop();
     });
   }
@@ -1689,10 +2757,18 @@
     syncStageEnvironment();
     if (current.mode !== prev.mode || current.status !== prev.status) {
       resetPetCombo();
+      if (PetPlay && playState && stageState) {
+        const playEvents = [];
+        PetPlay.clearPlayEntities(playState, stageState, playEvents);
+        handlePlayEvents(playEvents);
+        playState.gesture = PetPlay.createPointerState();
+        reunionChecked = false;
+      }
     }
     if (current.action !== prev.action) {
       resetStageTransient();
     }
+    syncPlayEnvironment();
     if (!activeReaction) {
       applyAmbientActionClass(current.action);
     }
@@ -1707,6 +2783,7 @@
       return;
     }
     if (activeReaction) return;
+    maybeTriggerReunion();
 
     const sameAmbient =
       current.action === prev.action && current.label === prev.label && current.scene === prev.scene;
@@ -1743,6 +2820,8 @@
       : { schemaVersion: Core.PET_SCHEMA_VERSION, species: Core.DEFAULT_SPECIES_ID };
     currentSpecies = Core.normalizeSpeciesId(selection.species);
     currentModifiers = Core.normalizeModifiers(null);
+    ensurePlayStorage();
+    syncFocusCountFromBond();
 
     setupReducedMotion();
 
@@ -1761,13 +2840,27 @@
         reducedMotion: reducedMotion,
       });
     }
+    if (PetPlay && typeof PetPlay.createPlayState === 'function') {
+      playState = PetPlay.createPlayState({
+        species: currentSpecies,
+        mode: bodyState.mode,
+        status: bodyState.status,
+        levelIndex: currentLevelIndex(),
+        reducedMotion: reducedMotion,
+        hourBucket: getHourBucketNow(),
+        stageWidth: 120,
+        focusCount: currentFocusCount,
+      });
+    }
     syncStageSpecies();
     syncStageEnvironment();
     syncStageModifiers(currentModifiers);
+    syncPlayEnvironment();
 
     initialized = true;
     updateSpeciesUI();
     renderModifiers(currentModifiers);
+    syncQuickBarState();
 
     lastBodyState = bodyState;
     if (ambientLabelEl) ambientLabelEl.textContent = bodyState.label;
@@ -1778,13 +2871,28 @@
     measureCanvas();
     renderStage();
     if (reducedMotion) {
-      if (stageState && Pixels) Pixels.stepPixelStage(stageState, 1);
+      if (stageState && Pixels) {
+        syncPlayEnvironment();
+        Pixels.stepPixelStage(stageState, 1);
+        stepPlaySlice(1);
+      }
       renderStage();
     } else {
       startLoop();
     }
 
     say(pickNextLine(currentSpecies, bodyState.scene), { priority: 'normal', durationMs: 2800 });
+    maybeTriggerReunion();
+    if (PetPlay && playState) {
+      window.setTimeout(function () {
+        if (!initialized) return;
+        syncFocusCountFromBond();
+        syncPlayEnvironment();
+        syncQuickBarState();
+        maybeTriggerReunion();
+        requestRender();
+      }, 0);
+    }
   }
 
   const api = {
@@ -1803,7 +2911,9 @@
     },
     getStageInfo: getStageInfo,
     getStageSnapshot: getStageSnapshot,
+    getPlaySnapshot: getPlaySnapshot,
     performPetTap: performPetTap,
+    performPetLongPress: performPetLongPress,
   };
 
   if (document.readyState === 'loading') {
@@ -1822,6 +2932,8 @@
       bridge.getPetSnapshot = getStageSnapshot;
       bridge.getStageSnapshot = getStageSnapshot;
       bridge.performPetTap = performPetTap;
+      bridge.performPetLongPress = performPetLongPress;
+      bridge.getPlaySnapshot = getPlaySnapshot;
     }
   } catch (error) {
     /* 桌面桥注册失败不影响宠物主流程 */

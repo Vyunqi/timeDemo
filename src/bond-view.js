@@ -540,6 +540,22 @@
         span.textContent = tag;
         ceremonyUnlocksEl.appendChild(span);
       });
+      /* V2 独立亲密解锁层：不改 bond-core.LEVEL_PERKS，仪式后追加展示 */
+      const playCore =
+        typeof globalThis !== 'undefined' ? globalThis.PomodoroPetPlay : null;
+      if (playCore && typeof playCore.getIntimacyUnlocks === 'function') {
+        try {
+          const intimacy = playCore.getIntimacyUnlocks(summary.newIndex);
+          (intimacy.tags || []).forEach(function (tag) {
+            const span = document.createElement('span');
+            span.className = 'unlock-tag is-intimacy';
+            span.textContent = tag;
+            ceremonyUnlocksEl.appendChild(span);
+          });
+        } catch (error) {
+          /* V2 解锁标签追加失败不影响既有仪式 */
+        }
+      }
     }
     ceremonyHovered = false;
     ceremonyFocused = false;
@@ -1134,6 +1150,7 @@
       lastEvent: lastEvent || null,
       unlockedBehaviors: Core.getUnlockedBehaviors(level.index),
       levelPerks: Core.getLevelPerks(level.index, currentSpecies),
+      focusCompletedCount: Core.getPetBucket(bondState, currentSpecies).focusCompletedCount,
       at: Date.now(),
     };
     try {

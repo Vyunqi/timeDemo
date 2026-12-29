@@ -65,14 +65,35 @@
     return null;
   })();
 
-  const FEED_LEVELUP_DELAY_MS = 650;
+  const Pixels = (function () {
+    if (typeof globalThis !== 'undefined' && globalThis.PomodoroPetPixels) {
+      return globalThis.PomodoroPetPixels;
+    }
+    if (typeof require === 'function') {
+      try {
+        return require('./pet-pixels.js');
+      } catch (error) {
+        return null;
+      }
+    }
+    return null;
+  })();
+
+  const FEED_LEVELUP_DELAY_MS = 1680;
   const FOCUS_CHEER_DELAY_MS = 450;
   const FOCUS_LEVELUP_DELAY_MS = 900;
-  const FLOAT_TIP_DURATION_MS = 1500;
+  const FLOAT_TIP_DURATION_MS = 1650;
   const BADGE_BOUNCE_MS = 950;
   const FOCUS_SAY_DURATION_MS = 3400;
   const LEVELUP_SAY_DURATION_MS = 3600;
   const PET_SAY_DURATION_MS = 2800;
+  const FEED_REACTION_DURATION_MS = 1680;
+  const FEED_FLY_DURATION_MS = 280;
+  const FEED_HANDOFF_MS = 280;
+  const CEREMONY_AUTO_HIDE_MS = 4200;
+  const NUMBER_ROLL_DURATION_MS = 320;
+  const PROGRESS_SHIMMER_MS = 720;
+  const MAX_FX_HEART_NODES = 12;
 
   function buildViewSnapshot(state, speciesId, fallbackSpecies, nowMs) {
     if (!Core) {
@@ -105,6 +126,7 @@
       badgeText: Core.getLevelBadgeText(level.index),
       modifiers: modifiers,
       unlockedBehaviors: Core.getUnlockedBehaviors(level.index),
+      levelPerks: Core.getLevelPerks(level.index, candidate),
       cooldownRemainingMs: Core.getCooldownRemaining(safe, nowMs),
     };
   }
@@ -211,6 +233,14 @@
   let feedBtn = null;
   let floatTipEl = null;
   let srStatusEl = null;
+  let zoneEl = null;
+  let canvasEl = null;
+  let fxLayerEl = null;
+  let ceremonyEl = null;
+  let ceremonyAvatarEl = null;
+  let ceremonyTitleEl = null;
+  let ceremonyUnlocksEl = null;
+  let ceremonyCloseEl = null;
 
   let bondState = Core.createDefaultState();
   let currentSpecies = Core.DEFAULT_PET_ID;
@@ -221,6 +251,25 @@
   let focusLevelUpTimer = null;
   let floatTipTimer = null;
   let badgeTimer = null;
+  let feedComboState = { count: 0, lastAt: 0 };
+  let pendingFeedHeartCount = 0;
+  let pendingHeartTimer = null;
+  let activeFxHeartNodes = 0;
+  let shakeTimer = null;
+  let treatPopTimer = null;
+  let progressTimers = [];
+  let progressAnimSeq = 0;
+  let progressAnimLock = false;
+  let progressLockTimer = null;
+  let numberAnimSeq = 0;
+  let numberAnimating = false;
+  let numberClassTimer = null;
+  let ceremonyOpen = false;
+  let ceremonyHovered = false;
+  let ceremonyFocused = false;
+  let ceremonyRemainingMs = 0;
+  let ceremonyStartedAt = 0;
+  let ceremonyTimer = null;
 
   function resolveStorage() {
     try {
@@ -243,6 +292,584 @@
     if (event.ctrlKey || event.metaKey || event.altKey) return false;
     const key = event.key;
     return key === ' ' || key === 'Spacebar' || key === 'Enter' || event.code === 'Space';
+  }
+
+  function isReducedMotionNow() {
+    try {
+      return (
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      );
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function buildTreatPixelSvg(treatId, widthPx) {
+    const fallbackId = Pixels && Pixels.TREAT_BY_SPECIES ? Pixels.TREAT_BY_SPECIES[currentSpecies] : 'driedFish';
+    const treat =
+      Pixels && Pixels.TREATS
+        ? Pixels.TREATS[treatId] || Pixels.TREATS[fallbackId] || Pixels.TREATS.driedFish
+        : null;
+    if (!treat) return '';
+    const width = widthPx || 28;
+    const height = Math.round(width * 0.8);
+    const rects = [];
+    for (let y = 0; y < treat.grid.length; y++) {
+      const row = treat.grid[y];
+      for (let x = 0; x < row.length; x++) {
+        const ch = row[x];
+        if (ch === '.' || !treat.palette[ch]) continue;
+        rects.push(
+          '<rect x="' + x + '" y="' + y + '" width="1" height="1" fill="' + treat.palette[ch] + '"/>'
+        );
+      }
+    }
+    return (
+      '<svg width="' +
+      width +
+      '" height="' +
+      height +
+      '" viewBox="0 0 10 8" shape-rendering="crispEdges" aria-hidden="true" focusable="false" style="display:block;image-rendering:pixelated;">' +
+      rects.join('') +
+      '</svg>'
+    );
+  }
+
+  function ensureFeedbackLayers() {
+    if (typeof document === 'undefined' || !panelEl) return;
+    zoneEl =
+      document.getElementById('pet-companion-zone') ||
+      (panelEl.parentElement && panelEl.parentElement.classList.contains('pet-companion-zone')
+        ? panelEl.parentElement
+        : null);
+    canvasEl = document.getElementById('pet-pixel-canvas');
+    if (!zoneEl) return;
+
+    fxLayerEl = document.getElementById('pet-fx-layer');
+    if (!fxLayerEl) {
+      fxLayerEl = document.createElement('div');
+      fxLayerEl.className = 'pet-fx-layer';
+      fxLayerEl.id = 'pet-fx-layer';
+      fxLayerEl.setAttribute('data-testid', 'pet-fx-layer');
+      fxLayerEl.setAttribute('aria-hidden', 'true');
+      zoneEl.insertBefore(fxLayerEl, zoneEl.firstChild);
+    }
+
+    ceremonyEl = document.getElementById('levelup-ceremony');
+    if (!ceremonyEl) {
+      ceremonyEl = document.createElement('div');
+      ceremonyEl.className = 'levelup-ceremony';
+      ceremonyEl.id = 'levelup-ceremony';
+      ceremonyEl.setAttribute('data-testid', 'levelup-ceremony');
+      ceremonyEl.setAttribute('role', 'status');
+      ceremonyEl.setAttribute('aria-live', 'polite');
+      ceremonyEl.innerHTML =
+        '<div class="ceremony-card">' +
+        '<div class="ceremony-avatar" id="ceremony-avatar" aria-hidden="true"></div>' +
+        '<div class="ceremony-body">' +
+        '<div class="ceremony-title" id="ceremony-title"></div>' +
+        '<div class="ceremony-unlocks" id="ceremony-unlocks" data-testid="ceremony-unlocks"></div>' +
+        '</div>' +
+        '<button type="button" class="ceremony-close" id="ceremony-close" data-testid="ceremony-close" aria-label="关闭升级提示">×</button>' +
+        '</div>';
+      if (panelEl.parentElement === zoneEl) {
+        panelEl.parentElement.insertBefore(ceremonyEl, panelEl);
+      } else {
+        zoneEl.insertBefore(ceremonyEl, panelEl);
+      }
+    }
+    ceremonyAvatarEl = document.getElementById('ceremony-avatar');
+    ceremonyTitleEl = document.getElementById('ceremony-title');
+    ceremonyUnlocksEl = document.getElementById('ceremony-unlocks');
+    ceremonyCloseEl = document.getElementById('ceremony-close');
+    if (ceremonyEl && !ceremonyEl.classList.contains('is-open')) {
+      ceremonyEl.setAttribute('aria-hidden', 'true');
+      if (ceremonyCloseEl) ceremonyCloseEl.tabIndex = -1;
+    }
+
+    if (ceremonyCloseEl) {
+      ceremonyCloseEl.addEventListener('click', function () {
+        closeCeremony();
+      });
+      ceremonyCloseEl.addEventListener('keydown', handleCeremonyCloseKeyDown);
+    }
+    if (ceremonyEl) {
+      ceremonyEl.addEventListener('mouseenter', function () {
+        ceremonyHovered = true;
+        pauseCeremonyTimer();
+      });
+      ceremonyEl.addEventListener('mouseleave', function () {
+        ceremonyHovered = false;
+        resumeCeremonyTimer();
+      });
+      ceremonyEl.addEventListener('focusin', function () {
+        ceremonyFocused = true;
+        pauseCeremonyTimer();
+      });
+      ceremonyEl.addEventListener('focusout', function (event) {
+        const next = event && event.relatedTarget;
+        if (next && ceremonyEl.contains(next)) return;
+        ceremonyFocused = false;
+        resumeCeremonyTimer();
+      });
+    }
+  }
+
+  function handleCeremonyCloseKeyDown(event) {
+    if (!event) return;
+    const key = event.key;
+    if (key === ' ' || key === 'Spacebar' || key === 'Enter' || event.code === 'Space') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) closeCeremony();
+      return;
+    }
+    if (key === 'Escape' || key === 'Esc') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeCeremony();
+    }
+  }
+
+  function handleCeremonyDocumentKeyDown(event) {
+    if (!ceremonyOpen || !ceremonyEl) return;
+    if (event.key === 'Escape' || event.key === 'Esc') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeCeremony();
+    }
+  }
+
+  function scheduleCeremonyTimer() {
+    if (ceremonyTimer) {
+      window.clearTimeout(ceremonyTimer);
+      ceremonyTimer = null;
+    }
+    if (!ceremonyOpen) return;
+    ceremonyStartedAt = Date.now();
+    ceremonyTimer = window.setTimeout(function () {
+      ceremonyTimer = null;
+      if (ceremonyOpen) closeCeremony();
+    }, Math.max(0, ceremonyRemainingMs));
+  }
+
+  function pauseCeremonyTimer() {
+    if (!ceremonyOpen || ceremonyEl === null) return;
+    if (ceremonyTimer !== null) {
+      window.clearTimeout(ceremonyTimer);
+      ceremonyTimer = null;
+    }
+    const elapsed = Math.max(0, Date.now() - ceremonyStartedAt);
+    ceremonyRemainingMs = Math.max(0, ceremonyRemainingMs - elapsed);
+  }
+
+  function resumeCeremonyTimer() {
+    if (!ceremonyOpen || ceremonyTimer !== null) return;
+    if (ceremonyHovered || ceremonyFocused) return;
+    if (ceremonyRemainingMs <= 0) {
+      closeCeremony();
+      return;
+    }
+    scheduleCeremonyTimer();
+  }
+
+  function closeCeremony() {
+    ceremonyOpen = false;
+    ceremonyRemainingMs = 0;
+    if (ceremonyTimer) {
+      window.clearTimeout(ceremonyTimer);
+      ceremonyTimer = null;
+    }
+    if (ceremonyEl) {
+      ceremonyEl.classList.remove('is-open');
+      ceremonyEl.setAttribute('aria-hidden', 'true');
+    }
+    if (ceremonyCloseEl) {
+      ceremonyCloseEl.tabIndex = -1;
+      if (typeof document !== 'undefined' && document.activeElement === ceremonyCloseEl) {
+        ceremonyCloseEl.blur();
+      }
+    }
+  }
+
+  function openLevelUpCeremony(prevIndex, newIndex, speciesId) {
+    if (!ceremonyEl || !Core) return null;
+    const summary = Core.getLevelUnlockSummary(prevIndex, newIndex, speciesId || currentSpecies);
+    if (!summary || !summary.unlocked) return summary;
+    const species = Core.isValidPetId(speciesId) ? speciesId : currentSpecies;
+    if (ceremonyAvatarEl) {
+      ceremonyAvatarEl.innerHTML =
+        Pixels && typeof Pixels.buildMiniPixelSvg === 'function'
+          ? Pixels.buildMiniPixelSvg(species, 'pet-mini-svg')
+          : '';
+    }
+    if (ceremonyTitleEl) {
+      ceremonyTitleEl.textContent = summary.title;
+    }
+    if (ceremonyUnlocksEl) {
+      ceremonyUnlocksEl.innerHTML = '';
+      summary.tags.forEach(function (tag, index) {
+        const span = document.createElement('span');
+        span.className = 'unlock-tag' + (index === 0 ? ' is-accent' : '');
+        span.textContent = tag;
+        ceremonyUnlocksEl.appendChild(span);
+      });
+    }
+    ceremonyHovered = false;
+    ceremonyFocused = false;
+    ceremonyOpen = true;
+    ceremonyRemainingMs = CEREMONY_AUTO_HIDE_MS;
+    ceremonyEl.classList.add('is-open');
+    ceremonyEl.setAttribute('aria-hidden', 'false');
+    if (ceremonyCloseEl) ceremonyCloseEl.tabIndex = 0;
+    ceremonyEl.dataset.levelIndex = String(summary.newIndex);
+    ceremonyEl.dataset.level = String(summary.newIndex);
+    scheduleCeremonyTimer();
+    return summary;
+  }
+
+  /* ======================================================================
+     跨区飞零食 / DOM 像素爱心弧线 / 数字滚动 / 进度条仪式动画
+     ====================================================================== */
+
+  function launchFlyingTreat(landX, stageInfo) {
+    if (isReducedMotionNow() || !fxLayerEl || !feedBtn || !canvasEl || !zoneEl) return;
+    if (typeof landX !== 'number' || !isFinite(landX)) return;
+    const logicalWidth =
+      stageInfo && typeof stageInfo.logicalWidth === 'number' && stageInfo.logicalWidth > 0
+        ? stageInfo.logicalWidth
+        : 120;
+    const stageOffset =
+      stageInfo && typeof stageInfo.stageOffset === 'number' ? stageInfo.stageOffset : 0;
+    const deskTopY = Pixels && Pixels.DESK_TOP_Y ? Pixels.DESK_TOP_Y : 28;
+    const logicalHeight = Pixels && Pixels.STAGE_LOGICAL_HEIGHT ? Pixels.STAGE_LOGICAL_HEIGHT : 36;
+    const zRect = zoneEl.getBoundingClientRect();
+    const bRect = feedBtn.getBoundingClientRect();
+    const cRect = canvasEl.getBoundingClientRect();
+    const sx = bRect.left + bRect.width * 0.5 - zRect.left - 14;
+    const sy = bRect.top + bRect.height * 0.4 - zRect.top - 10;
+    const ratioX = (landX + stageOffset + 5) / logicalWidth;
+    const ex = cRect.left - zRect.left + cRect.width * ratioX - 14;
+    const ey = cRect.top - zRect.top + cRect.height * ((deskTopY - 5) / logicalHeight) - 10;
+    const cx = (sx + ex) * 0.5 + 16;
+    const cy = Math.min(sy, ey) - 54;
+    const treatId = Core.getTreatId(currentSpecies);
+
+    const el = document.createElement('div');
+    el.className = 'pet-fly-treat';
+    el.style.cssText =
+      'position:absolute;left:0;top:0;will-change:transform,opacity;pointer-events:none;';
+    el.innerHTML = buildTreatPixelSvg(treatId, 28);
+    fxLayerEl.appendChild(el);
+
+    const start = performance.now();
+    const dur = FEED_FLY_DURATION_MS;
+    function frame(now) {
+      const t = Math.min(1, (now - start) / dur);
+      const inv = 1 - t;
+      const x = inv * inv * sx + 2 * inv * t * cx + t * t * ex;
+      const y = inv * inv * sy + 2 * inv * t * cy + t * t * ey;
+      const rot = -18 + t * 38;
+      const scale = 1.05 - Math.abs(t - 0.5) * 0.18;
+      el.style.transform =
+        'translate(' +
+        x.toFixed(1) +
+        'px, ' +
+        y.toFixed(1) +
+        'px) rotate(' +
+        rot.toFixed(1) +
+        'deg) scale(' +
+        scale.toFixed(2) +
+        ')';
+      if (t < 1) {
+        window.requestAnimationFrame(frame);
+      } else {
+        el.remove();
+      }
+    }
+    window.requestAnimationFrame(frame);
+  }
+
+  function getPetStageInfo() {
+    if (PetView && typeof PetView.getStageInfo === 'function') {
+      try {
+        return PetView.getStageInfo();
+      } catch (error) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  function launchPixelHeartsToHud(count) {
+    if (isReducedMotionNow() || !fxLayerEl || !zoneEl || !canvasEl || !progressEl) return;
+    const requested = Math.max(1, Math.min(5, Math.floor(count || 3)));
+    const allowed = Math.max(0, Math.min(requested, MAX_FX_HEART_NODES - activeFxHeartNodes));
+    if (allowed <= 0) return;
+    const zRect = zoneEl.getBoundingClientRect();
+    const cRect = canvasEl.getBoundingClientRect();
+    const pRect = progressEl.getBoundingClientRect();
+    const info = getPetStageInfo();
+    let petLogicalX;
+    let logicalWidth = 120;
+    let stageOffset = 0;
+    if (info && typeof info.stageX === 'number' && info.logicalWidth > 0) {
+      petLogicalX = info.stageX + (info.stageOffset || 0) + 12;
+      logicalWidth = info.logicalWidth;
+      stageOffset = info.stageOffset || 0;
+    } else {
+      petLogicalX = logicalWidth * 0.45;
+    }
+    const petRatio = Math.max(0, Math.min(1, (petLogicalX + 0) / logicalWidth));
+    void stageOffset;
+    const sx = cRect.left - zRect.left + cRect.width * petRatio;
+    const sy = cRect.top - zRect.top + cRect.height * 0.38;
+    const ex = pRect.left - zRect.left + pRect.width * 0.55;
+    const ey = pRect.top - zRect.top + pRect.height * 0.5;
+    const heartSvg =
+      '<svg width="14" height="12" viewBox="0 0 7 6" shape-rendering="crispEdges" aria-hidden="true" focusable="false">' +
+      '<rect x="1" y="0" width="2" height="1" fill="#5A392B"/>' +
+      '<rect x="4" y="0" width="2" height="1" fill="#5A392B"/>' +
+      '<rect x="0" y="1" width="1" height="2" fill="#5A392B"/>' +
+      '<rect x="6" y="1" width="1" height="2" fill="#5A392B"/>' +
+      '<rect x="1" y="1" width="5" height="2" fill="#E86161"/>' +
+      '<rect x="1" y="1" width="1" height="1" fill="#FFAEAE"/>' +
+      '<rect x="1" y="3" width="5" height="1" fill="#E86161"/>' +
+      '<rect x="2" y="4" width="3" height="1" fill="#E86161"/>' +
+      '<rect x="3" y="5" width="1" height="1" fill="#5A392B"/>' +
+      '</svg>';
+
+    for (let i = 0; i < allowed; i++) {
+      const el = document.createElement('div');
+      el.className = 'pet-fly-heart';
+      el.style.cssText =
+        'position:absolute;left:0;top:0;will-change:transform,opacity;pointer-events:none;';
+      el.innerHTML = heartSvg;
+      fxLayerEl.appendChild(el);
+      activeFxHeartNodes += 1;
+      const delay = i * 75;
+      const jx = (i - (allowed - 1) / 2) * 18;
+      const dur = 640 + i * 40;
+      const start = performance.now() + delay;
+      let removed = false;
+      function tick(now) {
+        if (now < start) {
+          el.style.opacity = '0';
+          window.requestAnimationFrame(tick);
+          return;
+        }
+        const t = Math.min(1, (now - start) / dur);
+        const ease = 1 - Math.pow(1 - t, 2.2);
+        const inv = 1 - ease;
+        const cx = sx + jx * 1.4;
+        const cy = Math.min(sy, ey) - 24 - i * 6;
+        const x = inv * inv * (sx + jx * 0.4) + 2 * inv * ease * cx + ease * ease * (ex + jx * 0.25);
+        const y = inv * inv * sy + 2 * inv * ease * cy + ease * ease * ey;
+        el.style.opacity = t > 0.8 ? String(Math.max(0, (1 - t) * 5)) : '1';
+        el.style.transform =
+          'translate(' +
+          x.toFixed(1) +
+          'px, ' +
+          y.toFixed(1) +
+          'px) scale(' +
+          (0.9 + Math.sin(t * Math.PI) * 0.35).toFixed(2) +
+          ')';
+        if (t < 1) {
+          window.requestAnimationFrame(tick);
+        } else if (!removed) {
+          removed = true;
+          el.remove();
+          activeFxHeartNodes = Math.max(0, activeFxHeartNodes - 1);
+        }
+      }
+      window.requestAnimationFrame(tick);
+    }
+    const pulseTimer = window.setTimeout(function () {
+      pulseProgressGain();
+    }, 480);
+    progressTimers.push(pulseTimer);
+  }
+
+  function clearFxFlightNodes() {
+    if (fxLayerEl) {
+      while (fxLayerEl.firstChild) fxLayerEl.removeChild(fxLayerEl.firstChild);
+    }
+    activeFxHeartNodes = 0;
+    pendingFeedHeartCount = 0;
+    if (pendingHeartTimer) {
+      window.clearTimeout(pendingHeartTimer);
+      pendingHeartTimer = null;
+    }
+  }
+
+  function cancelProgressAnimation() {
+    progressAnimSeq += 1;
+    progressTimers.forEach(function (timer) {
+      window.clearTimeout(timer);
+    });
+    progressTimers = [];
+    if (progressLockTimer) {
+      window.clearTimeout(progressLockTimer);
+      progressLockTimer = null;
+    }
+    progressAnimLock = false;
+    if (progressEl) {
+      progressEl.classList.remove('is-gaining', 'is-level-burst');
+    }
+    if (progressFillEl) {
+      progressFillEl.style.transition = '';
+    }
+  }
+
+  function setProgressWidth(percent) {
+    if (!progressFillEl) return;
+    progressFillEl.style.width = Math.max(0, Math.min(100, percent)) + '%';
+  }
+
+  function pulseProgressGain() {
+    if (!progressEl || isReducedMotionNow()) return;
+    if (progressEl.classList.contains('is-level-burst')) return;
+    progressEl.classList.remove('is-gaining');
+    void progressEl.offsetWidth;
+    progressEl.classList.add('is-gaining');
+    const timer = window.setTimeout(function () {
+      if (progressEl) progressEl.classList.remove('is-gaining');
+    }, PROGRESS_SHIMMER_MS);
+    progressTimers.push(timer);
+  }
+
+  function animateProgressGain(beforeAff, afterAff, leveledUp) {
+    if (!progressEl || !progressFillEl) return;
+    const nextProg = Core.getProgress(afterAff);
+    cancelProgressAnimation();
+    progressEl.classList.toggle('is-max', nextProg.isMax);
+    progressEl.setAttribute('aria-valuemin', '0');
+    progressEl.setAttribute('aria-valuemax', String(nextProg.max));
+    progressEl.setAttribute('aria-valuenow', String(nextProg.current));
+    progressEl.setAttribute(
+      'aria-valuetext',
+      nextProg.isMax
+        ? '好感度已满 ' + nextProg.text
+        : '当前好感 ' + nextProg.current + '，下一等级 ' + nextProg.max
+    );
+
+    if (isReducedMotionNow()) {
+      progressFillEl.style.transition = '';
+      setProgressWidth(nextProg.percent);
+      return;
+    }
+    if (!leveledUp) {
+      progressFillEl.style.transition = '';
+      setProgressWidth(nextProg.percent);
+      pulseProgressGain();
+      return;
+    }
+
+    /* 跨级两段仪式：260ms 冲满 100% → 320ms 金色停顿 → 360ms 重置进新档 */
+    const seq = ++progressAnimSeq;
+    progressAnimLock = true;
+    progressEl.classList.remove('is-gaining');
+    progressEl.classList.add('is-level-burst');
+    progressFillEl.style.transition = 'width 260ms cubic-bezier(0.16, 1, 0.3, 1)';
+    setProgressWidth(100);
+    const holdTimer = window.setTimeout(function () {
+      if (seq !== progressAnimSeq) return;
+      if (nextProg.isMax) {
+        progressEl.classList.remove('is-level-burst');
+        progressAnimLock = false;
+        return;
+      }
+      progressFillEl.style.transition = 'none';
+      setProgressWidth(0);
+      void progressFillEl.offsetWidth;
+      progressFillEl.style.transition = 'width 360ms cubic-bezier(0.16, 1, 0.3, 1)';
+      setProgressWidth(nextProg.percent);
+      const doneTimer = window.setTimeout(function () {
+        if (seq !== progressAnimSeq) return;
+        progressEl.classList.remove('is-level-burst');
+        progressAnimLock = false;
+      }, 400);
+      progressTimers.push(doneTimer);
+    }, 580);
+    progressTimers.push(holdTimer);
+  }
+
+  function updateAffectionTextForRoll(fromVal, toVal, cur) {
+    if (!affectionTextEl) return;
+    const beforeProg = Core.getProgress(fromVal);
+    const afterProg = Core.getProgress(toVal);
+    if (toVal >= Core.MAX_AFFECTION || afterProg.isMax) {
+      affectionTextEl.textContent = afterProg.isMax ? cur >= afterProg.max ? afterProg.text : cur + '/' + beforeProg.max : afterProg.text;
+      return;
+    }
+    if (afterProg.levelIndex > beforeProg.levelIndex) {
+      if (cur <= beforeProg.max) {
+        affectionTextEl.textContent = cur + '/' + beforeProg.max;
+      } else {
+        affectionTextEl.textContent = cur + '/' + afterProg.max;
+      }
+      return;
+    }
+    affectionTextEl.textContent = cur + '/' + afterProg.max;
+  }
+
+  function animateAffectionNumber(fromVal, toVal, leveledUp) {
+    if (!affectionTextEl) return;
+    const finalProg = Core.getProgress(toVal);
+    numberAnimSeq += 1;
+    const seq = numberAnimSeq;
+    numberAnimating = false;
+    if (numberClassTimer) {
+      window.clearTimeout(numberClassTimer);
+      numberClassTimer = null;
+    }
+    affectionTextEl.classList.remove('is-ticking');
+    if (isReducedMotionNow() || fromVal === toVal) {
+      affectionTextEl.textContent = finalProg.text;
+      return;
+    }
+    numberAnimating = true;
+    affectionTextEl.classList.add('is-ticking');
+    const start = performance.now();
+    function step(now) {
+      if (seq !== numberAnimSeq) return;
+      const t = Math.min(1, (now - start) / NUMBER_ROLL_DURATION_MS);
+      const cur = Math.round(fromVal + (toVal - fromVal) * t);
+      if (leveledUp) {
+        updateAffectionTextForRoll(fromVal, toVal, cur);
+      } else if (t >= 1 || finalProg.isMax) {
+        affectionTextEl.textContent = finalProg.text;
+      } else {
+        affectionTextEl.textContent = Math.min(cur, finalProg.max) + '/' + finalProg.max;
+      }
+      if (t < 1) {
+        window.requestAnimationFrame(step);
+      } else {
+        affectionTextEl.textContent = finalProg.text;
+        numberAnimating = false;
+        numberClassTimer = window.setTimeout(function () {
+          numberClassTimer = null;
+          if (affectionTextEl) affectionTextEl.classList.remove('is-ticking');
+        }, 180);
+      }
+    }
+    window.requestAnimationFrame(step);
+  }
+
+  function popTreatCount() {
+    if (!treatCountEl) return;
+    treatCountEl.classList.remove('is-pop');
+    void treatCountEl.offsetWidth;
+    treatCountEl.classList.add('is-pop');
+    if (treatPopTimer) {
+      window.clearTimeout(treatPopTimer);
+    }
+    treatPopTimer = window.setTimeout(function () {
+      treatPopTimer = null;
+      if (treatCountEl) treatCountEl.classList.remove('is-pop');
+    }, 380);
   }
 
   /* ======================================================================
@@ -297,8 +924,10 @@
     }
   }
 
-  function renderPanel() {
+  function renderPanel(options) {
     if (!initialized || !panelEl) return;
+    const opts = options && typeof options === 'object' ? options : {};
+    const skipProgress = opts.skipProgress === true;
     const bucket = Core.getPetBucket(bondState, currentSpecies);
     const affection = bucket.affection;
     const level = Core.getLevelForAffection(affection);
@@ -324,12 +953,14 @@
           ? '好感度已满 ' + progress.text
           : '当前好感 ' + progress.current + '，下一等级 ' + progress.max
       );
-      progressEl.classList.toggle('is-max', progress.isMax);
+      if (!skipProgress && !progressAnimLock) {
+        progressEl.classList.toggle('is-max', progress.isMax);
+      }
     }
-    if (progressFillEl) {
+    if (progressFillEl && !skipProgress && !progressAnimLock) {
       progressFillEl.style.width = progress.percent + '%';
     }
-    if (affectionTextEl) {
+    if (affectionTextEl && !skipProgress && !numberAnimating) {
       affectionTextEl.textContent = progress.text;
     }
 
@@ -384,11 +1015,14 @@
     scheduleCooldownReRender(remaining);
   }
 
-  function showFloatTip(text) {
+  function showFloatTip(text, isCombo) {
     if (!floatTipEl) return;
     floatTipEl.textContent = text;
-    floatTipEl.classList.remove('is-visible');
+    floatTipEl.classList.remove('is-visible', 'is-combo');
     void floatTipEl.offsetWidth;
+    if (isCombo) {
+      floatTipEl.classList.add('is-combo');
+    }
     floatTipEl.classList.add('is-visible');
     if (floatTipTimer) {
       window.clearTimeout(floatTipTimer);
@@ -437,6 +1071,7 @@
       modifiers: Core.getModifiers(level.index),
       lastEvent: lastEvent || null,
       unlockedBehaviors: Core.getUnlockedBehaviors(level.index),
+      levelPerks: Core.getLevelPerks(level.index, currentSpecies),
       at: Date.now(),
     };
     try {
@@ -483,17 +1118,21 @@
     }
   }
 
-  function playSoundSafely(methodName) {
+  function playSoundSafely(methodName, options) {
     try {
       if (AudioFx && typeof AudioFx[methodName] === 'function') {
-        AudioFx[methodName]();
+        if (typeof options === 'undefined') {
+          AudioFx[methodName]();
+        } else {
+          AudioFx[methodName](options);
+        }
       }
     } catch (error) {
       /* 音效失败不影响交互 */
     }
   }
 
-  function unlockAndPlay(methodName) {
+  function unlockAndPlay(methodName, options) {
     try {
       if (AudioFx && typeof AudioFx.unlockAudio === 'function') {
         AudioFx.unlockAudio();
@@ -501,7 +1140,7 @@
     } catch (error) {
       /* 自动播放策略导致失败时静默 */
     }
-    playSoundSafely(methodName);
+    playSoundSafely(methodName, options);
   }
 
   /* ======================================================================
@@ -542,7 +1181,7 @@
       };
       try {
         if (PetView && typeof PetView.triggerReaction === 'function') {
-          PetView.triggerReaction('levelUp', levelUpPayload);
+          PetView.triggerReaction(newLevel.index >= 4 ? 'parade' : 'levelUp', levelUpPayload);
         }
       } catch (error) {
         /* 忽略 */
@@ -563,11 +1202,19 @@
       }
 
       if (isSoundOnFromToggle()) {
-        playSoundSafely('playLevelUpCheer');
+        playSoundSafely('playLevelUpCheer', { levelIndex: newLevel.index });
       }
 
+      const summary = openLevelUpCeremony(prevLevel.index, newLevel.index, speciesAtFeed);
       bounceBadge();
-      announce('好感升级到 ' + Core.getLevelBadgeText(newLevel.index) + '！');
+      announce(
+        '好感升级到 ' +
+          Core.getLevelBadgeText(newLevel.index) +
+          '！' +
+          (summary && summary.tags && summary.tags.length
+            ? '解锁：' + summary.tags.join('、')
+            : '')
+      );
       dispatchBondChanged({
         type: 'levelUp',
         species: speciesAtFeed,
@@ -587,6 +1234,22 @@
     const now = Date.now();
     const result = Core.applyFeed(bondState, { atMs: now });
     if (!result.ok) {
+      if (result.reason === 'cooldown') {
+        if (feedBtn) {
+          feedBtn.classList.remove('is-shake');
+          void feedBtn.offsetWidth;
+          feedBtn.classList.add('is-shake');
+          if (shakeTimer) window.clearTimeout(shakeTimer);
+          shakeTimer = window.setTimeout(function () {
+            shakeTimer = null;
+            if (feedBtn) feedBtn.classList.remove('is-shake');
+          }, 260);
+        }
+        if (isSoundOnFromToggle()) {
+          playSoundSafely('playTreatFeedback', { variant: 'cooldown' });
+        }
+        showFloatTip('还在香香嚼呢~', false);
+      }
       return result;
     }
 
@@ -598,12 +1261,27 @@
     bondState = result.state;
     persistState();
 
+    feedComboState = Core.advanceFeedCombo(feedComboState, now);
+    const feedCombo = feedComboState.count;
+
     if (soundOn) {
-      unlockAndPlay('playTreatFeedback');
+      unlockAndPlay('playTreatFeedback', {
+        combo: feedCombo,
+        levelIndex: newLevel.index,
+        species: currentSpecies,
+      });
     }
 
-    renderPanel();
-    showFloatTip('+' + result.gainedAffection + ' 好感');
+    renderPanel({ skipProgress: true });
+    animateAffectionNumber(result.affectionBefore, result.affectionAfter, result.leveledUp);
+    animateProgressGain(result.affectionBefore, result.affectionAfter, result.leveledUp);
+
+    const tipText =
+      feedCombo >= 2
+        ? '🔥 连喂 ×' + feedCombo + ' · +' + result.gainedAffection + ' 好感 · 好开心！'
+        : '✨ +' + result.gainedAffection + ' 好感';
+    showFloatTip(tipText, feedCombo >= 2);
+    popTreatCount();
 
     const feedLine = Core.getFeedLine(currentSpecies, newLevel.index);
     const eatPayload = {
@@ -621,6 +1299,9 @@
       actionBoost: prevLevel.modifiers.actionBoost,
       aura: prevLevel.modifiers.aura,
       leveledUp: result.leveledUp,
+      domFly: true,
+      handoffMs: FEED_HANDOFF_MS,
+      durationMs: FEED_REACTION_DURATION_MS,
     };
 
     try {
@@ -630,6 +1311,8 @@
     } catch (error) {
       /* 忽略 */
     }
+    const stageInfo = getPetStageInfo();
+    const landX = stageInfo && typeof stageInfo.landX === 'number' ? stageInfo.landX : null;
     try {
       if (PetView && typeof PetView.triggerReaction === 'function') {
         PetView.triggerReaction('eat', eatPayload);
@@ -637,6 +1320,17 @@
     } catch (error) {
       /* 忽略 */
     }
+    if (landX !== null) {
+      launchFlyingTreat(landX, stageInfo);
+    }
+    pendingFeedHeartCount = result.leveledUp ? 5 : 3;
+    if (pendingHeartTimer) {
+      window.clearTimeout(pendingHeartTimer);
+    }
+    pendingHeartTimer = window.setTimeout(function () {
+      pendingHeartTimer = null;
+      pendingFeedHeartCount = 0;
+    }, 2600);
 
     announce(
       '已喂' +
@@ -655,6 +1349,7 @@
       gainedTreats: -1,
       treatsBefore: result.treatsBefore,
       treatsAfter: result.treatsAfter,
+      feedCombo: feedCombo,
       leveledUp: result.leveledUp,
       levelIndex: newLevel.index,
       levelName: newLevel.name,
@@ -705,18 +1400,22 @@
 
     bondState = result.state;
     persistState();
-    renderPanel();
+    renderPanel({ skipProgress: true });
+    animateAffectionNumber(result.affectionBefore, result.affectionAfter, result.leveledUp);
+    animateProgressGain(result.affectionBefore, result.affectionAfter, result.leveledUp);
+    popTreatCount();
 
     const tipText = treatGained
-      ? '+' +
+      ? '🎁 +' +
         result.gainedTreats +
         ' ' +
         treatName +
         ' · +' +
         result.gainedAffection +
         ' 好感'
-      : '+' + result.gainedAffection + ' 好感 · 零食已满';
+      : '✨ +' + result.gainedAffection + ' 好感 · 零食已满';
     showFloatTip(tipText);
+    launchPixelHeartsToHud(result.leveledUp ? 5 : 4);
 
     const newModifiers = Core.getModifiers(newLevel.index);
     try {
@@ -745,7 +1444,7 @@
     };
     try {
       if (PetView && typeof PetView.triggerReaction === 'function') {
-        PetView.triggerReaction('celebrate', celebratePayload);
+        PetView.triggerReaction(newLevel.index >= 4 ? 'parade' : 'celebrate', celebratePayload);
       }
     } catch (error) {
       /* 忽略 */
@@ -807,7 +1506,7 @@
         focusCheerTimer = null;
         if (!initialized || currentSpecies !== speciesAtFocus) return;
         if (soundOn && isSoundOnFromToggle()) {
-          playSoundSafely('playLevelUpCheer');
+          playSoundSafely('playLevelUpCheer', { levelIndex: levelIndexAfter });
         }
       }, FOCUS_CHEER_DELAY_MS);
 
@@ -824,7 +1523,7 @@
         }
         try {
           if (PetView && typeof PetView.triggerReaction === 'function') {
-            PetView.triggerReaction('levelUp', levelUpPayload);
+            PetView.triggerReaction(levelIndexAfter >= 4 ? 'parade' : 'levelUp', levelUpPayload);
           }
         } catch (error) {
           /* 忽略 */
@@ -841,8 +1540,20 @@
             /* 忽略 */
           }
         }
+        const summary = openLevelUpCeremony(
+          result.levelIndexBefore,
+          levelIndexAfter,
+          speciesAtFocus
+        );
         bounceBadge();
-        announce('好感升级到 ' + Core.getLevelBadgeText(levelIndexAfter) + '！');
+        announce(
+          '好感升级到 ' +
+            Core.getLevelBadgeText(levelIndexAfter) +
+            '！' +
+            (summary && summary.tags && summary.tags.length
+              ? '解锁：' + summary.tags.join('、')
+              : '')
+        );
         dispatchBondChanged({
           type: 'levelUp',
           species: speciesAtFocus,
@@ -870,6 +1581,13 @@
     const prevSpecies = Core.isValidPetId(detail.prevSpecies) ? detail.prevSpecies : null;
 
     cancelPendingTimers();
+    closeCeremony();
+    cancelProgressAnimation();
+    numberAnimSeq += 1;
+    numberAnimating = false;
+    if (affectionTextEl) affectionTextEl.classList.remove('is-ticking');
+    clearFxFlightNodes();
+    feedComboState = { count: 0, lastAt: 0 };
     currentSpecies = species;
 
     const sync = Core.setActivePet(bondState, species);
@@ -926,11 +1644,25 @@
     }
   }
 
+  function handleEatComplete() {
+    if (!initialized) return;
+    if (pendingFeedHeartCount <= 0) return;
+    const count = pendingFeedHeartCount;
+    pendingFeedHeartCount = 0;
+    if (pendingHeartTimer) {
+      window.clearTimeout(pendingHeartTimer);
+      pendingHeartTimer = null;
+    }
+    launchPixelHeartsToHud(count);
+  }
+
   function bindEvents() {
     feedBtn.addEventListener('click', function () {
       attemptFeed();
     });
     feedBtn.addEventListener('keydown', handleFeedKeyDown);
+    document.addEventListener('keydown', handleCeremonyDocumentKeyDown);
+    document.addEventListener('pet:eat-complete', handleEatComplete);
     document.addEventListener('pet:click', handlePetClick);
     document.addEventListener('pet:species-change', handleSpeciesChange);
   }
@@ -960,6 +1692,7 @@
     }
 
     buildPanelMarkup();
+    ensureFeedbackLayers();
     bindEvents();
     initialized = true;
     renderPanel();

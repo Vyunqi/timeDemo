@@ -49,6 +49,8 @@
   const MAX_LEVEL_INDEX = 4;
   const MIN_ACTION_BOOST = 0.5;
   const MAX_ACTION_BOOST = 2;
+  const PET_COMBO_WINDOW_MS = 2200;
+  const PET_COMBO_MAX = 3;
   const MODES = Object.freeze(['focus', 'shortBreak', 'longBreak']);
   const STATUSES = Object.freeze(['idle', 'running', 'paused', 'completed']);
 
@@ -84,6 +86,9 @@
         longBreak: ['呼噜噜…好好充个电再继续吧'],
         pet: ['呼噜呼噜~ 摸摸头好舒服呀', '再顺两下毛嘛喵~'],
         complete: ['太棒啦！这一轮专注圆满拿下喵！'],
+        summon: ['喵？叫我跑过来啦，有什么事喵~'],
+        combo: ['呼噜蹭蹭手心~ 再摸一下试试呀！'],
+        signature: ['翻出软软肚皮给你摸~ 呼噜呼噜踩奶中喵！'],
       },
     }),
     freezeSpecies({
@@ -108,6 +113,9 @@
         longBreak: ['安心眯一会儿，我替你看时间…'],
         pet: ['汪汪！最喜欢被你揉耳朵啦！', '尾巴摇停不下来啦~'],
         complete: ['好耶！干得漂亮，快奖励自己歇一歇！'],
+        summon: ['汪！听到召唤立刻哒哒跑来！'],
+        combo: ['尾巴摇成小风扇啦，再摸一下嘛！'],
+        signature: ['汪汪汪！开心到原地转圈圈，尾巴要起飞啦！'],
       },
     }),
     freezeSpecies({
@@ -132,6 +140,9 @@
         longBreak: ['抱紧大尾巴打个盹，你也好好歇歇'],
         pet: ['呀，被你挠到痒痒啦嘻嘻', '悄悄把大尾巴借你靠一下'],
         complete: ['举起双爪为你欢呼！超厉害的！'],
+        summon: ['举爪小跑报到！贴贴你~'],
+        combo: ['呀，又被你挠到痒痒啦~再摸一下嘛'],
+        signature: ['看我的高举双爪必杀技！哼哼，其实是在求贴贴~'],
       },
     }),
     freezeSpecies({
@@ -156,6 +167,9 @@
         longBreak: ['缩起脖子打个小盹，慢慢恢复精力'],
         pet: ['咕咕~ 摸摸圆脑袋好运加倍！', '开心到拍起小翅膀啦'],
         complete: ['啪啪啪！小企鹅为你鼓掌喝彩！'],
+        summon: ['啪嗒啪嗒滑跑过来啦！'],
+        combo: ['咕咕~ 摸摸圆脑袋，再摸一下嘛'],
+        signature: ['咻——肚皮滑行出动！滑到你身边加油打气！'],
       },
     }),
   ]);
@@ -336,6 +350,30 @@
     return lines[safeIndex % lines.length];
   }
 
+  /* 连续轻抚纯函数：2200ms 窗口内 1 → 2 → 3 连，第 4 下平滑回稳重置为 1 */
+  function advancePetCombo(prev, nowMs) {
+    const now = typeof nowMs === 'number' && isFinite(nowMs) ? Math.floor(nowMs) : 0;
+    if (now <= 0) {
+      return { count: 1, lastAt: 0 };
+    }
+    const source = prev && typeof prev === 'object' ? prev : {};
+    const prevLastAt =
+      typeof source.lastAt === 'number' && isFinite(source.lastAt) && source.lastAt > 0
+        ? Math.floor(source.lastAt)
+        : 0;
+    let prevCount = 1;
+    if (typeof source.count === 'number' && isFinite(source.count)) {
+      prevCount = Math.max(1, Math.min(PET_COMBO_MAX, Math.floor(source.count)));
+    }
+    let count;
+    if (prevLastAt > 0 && now >= prevLastAt && now - prevLastAt <= PET_COMBO_WINDOW_MS) {
+      count = prevCount >= PET_COMBO_MAX ? 1 : prevCount + 1;
+    } else {
+      count = 1;
+    }
+    return { count: count, lastAt: now };
+  }
+
   function createDefaultSelection() {
     return {
       schemaVersion: PET_SCHEMA_VERSION,
@@ -368,6 +406,8 @@
     MAX_LEVEL_INDEX: MAX_LEVEL_INDEX,
     MIN_ACTION_BOOST: MIN_ACTION_BOOST,
     MAX_ACTION_BOOST: MAX_ACTION_BOOST,
+    PET_COMBO_WINDOW_MS: PET_COMBO_WINDOW_MS,
+    PET_COMBO_MAX: PET_COMBO_MAX,
     MODES: MODES,
     STATUSES: STATUSES,
     SPECIES: SPECIES,
@@ -385,6 +425,7 @@
     getParticleCount: getParticleCount,
     getLines: getLines,
     pickLine: pickLine,
+    advancePetCombo: advancePetCombo,
     createDefaultSelection: createDefaultSelection,
     normalizeSelection: normalizeSelection,
   };

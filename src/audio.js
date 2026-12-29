@@ -41,9 +41,27 @@
     return window.AudioContext || window.webkitAudioContext || null;
   }
 
+  function hasUserActivation() {
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.userActivation &&
+        typeof navigator.userActivation.hasBeenActive === 'boolean'
+      ) {
+        return navigator.userActivation.hasBeenActive;
+      }
+    } catch (error) {
+      /* 无法判断用户激活时保持兼容旧行为 */
+    }
+    return true;
+  }
+
   function getAudioContext() {
     if (audioContext) {
       return audioContext;
+    }
+    if (!hasUserActivation()) {
+      return null;
     }
     const Ctor = getAudioContextConstructor();
     if (!Ctor) {
@@ -121,7 +139,38 @@
     }
   }
 
-  function scheduleTreatFeedback(ctx) {
+  function scheduleSimpleTone(ctx, wave, fromHz, toHz, offsetSec, durationSec, peakGain, attackSec) {
+    const baseTime = ctx.currentTime + 0.02;
+    const startTime = baseTime + offsetSec;
+    const endTime = startTime + durationSec;
+    const stopTime = endTime + 0.03;
+    const attack = typeof attackSec === 'number' && attackSec > 0 ? attackSec : 0.015;
+    const oscillator = ctx.createOscillator();
+    const gainNode = ctx.createGain();
+    oscillator.type = wave;
+    oscillator.frequency.setValueAtTime(fromHz, startTime);
+    if (typeof toHz === 'number' && toHz !== fromHz) {
+      oscillator.frequency.linearRampToValueAtTime(toHz, endTime);
+    }
+    gainNode.gain.setValueAtTime(SILENCE_GAIN, startTime);
+    gainNode.gain.linearRampToValueAtTime(Math.min(0.14, Math.max(0.001, peakGain)), startTime + attack);
+    gainNode.gain.exponentialRampToValueAtTime(SILENCE_GAIN, endTime);
+    oscillator.connect(gainNode);
+    gainNode.connect(ctx.destination);
+    oscillator.start(startTime);
+    oscillator.stop(stopTime);
+  }
+
+  function scheduleTreatBase(ctx, opts) {
+    const o = opts && typeof opts === 'object' && !Array.isArray(opts) ? opts : null;
+    const rawCombo = o && typeof o.combo === 'number' && isFinite(o.combo) ? o.combo : 1;
+    const combo = Math.max(1, Math.min(4, Math.floor(rawCombo)));
+    const rawLevel =
+      o && typeof o.levelIndex === 'number' && isFinite(o.levelIndex) ? o.levelIndex : 0;
+    const levelIndex = Math.max(0, Math.min(4, Math.floor(rawLevel)));
+    const species = o && typeof o.species === 'string' ? o.species : '';
+    const mul = o ? 1 + 0.065 * Math.min(combo - 1, 3) : 1;
+    const wave = o && species === 'penguin' ? 'sine' : 'triangle';
     const baseTime = ctx.currentTime + 0.02;
     TREAT_NOTES.forEach(function (note) {
       const startTime = baseTime + note.offset;
@@ -131,9 +180,9 @@
       const oscillator = ctx.createOscillator();
       const gainNode = ctx.createGain();
 
-      oscillator.type = 'triangle';
-      oscillator.frequency.setValueAtTime(note.from, startTime);
-      oscillator.frequency.linearRampToValueAtTime(note.to, endTime);
+      oscillator.type = wave;
+      oscillator.frequency.setValueAtTime(note.from * mul, startTime);
+      oscillator.frequency.linearRampToValueAtTime(note.to * mul, endTime);
 
       gainNode.gain.setValueAtTime(SILENCE_GAIN, startTime);
       gainNode.gain.linearRampToValueAtTime(TREAT_PEAK_GAIN, startTime + TREAT_ATTACK_SECONDS);
@@ -145,10 +194,46 @@
       oscillator.start(startTime);
       oscillator.stop(stopTime);
     });
+    if (o && combo >= 2) {
+      const bellFreq = [783.99, 880, 987.77][Math.min(2, combo - 2)];
+      scheduleSimpleTone(ctx, 'sine', bellFreq, bellFreq, 0.26, 0.22, 0.08, 0.015);
+    }
+    if (o && levelIndex >= 2) {
+      scheduleSimpleTone(ctx, 'sine', 659.25 * mul, 659.25 * mul, 0.28, 0.24, 0.045, 0.015);
+    }
+    if (o && species === 'redPanda') {
+      scheduleSimpleTone(ctx, 'sine', 392, 392, 0.11, 0.18, 0.035, 0.015);
+    }
     return true;
   }
 
-  function scheduleLevelUpCheer(ctx) {
+  function scheduleTreatFeedback(ctx, opts) {
+    const o = opts && typeof opts === 'object' && !Array.isArray(opts) ? opts : null;
+    const variant = o && typeof o.variant === 'string' ? o.variant : 'feed';
+    if (variant === 'cooldown') {
+      scheduleSimpleTone(ctx, 'triangle', 190, 155, 0, 0.07, 0.06, 0.012);
+      return true;
+    }
+    if (variant === 'pet') {
+      const rawCombo = o && typeof o.combo === 'number' && isFinite(o.combo) ? o.combo : 1;
+      const combo = Math.max(1, Math.min(3, Math.floor(rawCombo)));
+      const freq = 540 + Math.min(2, combo - 1) * 90;
+      scheduleSimpleTone(ctx, 'sine', freq, freq * 1.14, 0, 0.09, 0.07, 0.012);
+      return true;
+    }
+    if (variant === 'signature') {
+      [587.33, 739.99, 880, 1174.66].forEach(function (frequency, index) {
+        scheduleSimpleTone(ctx, 'sine', frequency, frequency, index * 0.065, 0.22, 0.09, 0.015);
+      });
+      return true;
+    }
+    if (variant !== 'feed') {
+      return scheduleTreatBase(ctx, null);
+    }
+    return scheduleTreatBase(ctx, o);
+  }
+
+  function scheduleLevelUpBase(ctx) {
     const baseTime = ctx.currentTime + 0.02;
     LEVEL_UP_NOTES.forEach(function (frequency, index) {
       const startTime = baseTime + index * LEVEL_UP_STAGGER_SECONDS;
@@ -171,6 +256,34 @@
       oscillator.start(startTime);
       oscillator.stop(stopTime);
     });
+  }
+
+  function scheduleLevelUpCheer(ctx, opts) {
+    scheduleLevelUpBase(ctx);
+    const o = opts && typeof opts === 'object' && !Array.isArray(opts) ? opts : null;
+    if (!o) {
+      return true;
+    }
+    let rawLevel = o.levelIndex;
+    if (typeof rawLevel === 'undefined') rawLevel = 1;
+    if (typeof rawLevel !== 'number' || !isFinite(rawLevel)) {
+      return true;
+    }
+    const lv = Math.max(1, Math.min(4, Math.floor(rawLevel)));
+    if (lv >= 1) {
+      scheduleSimpleTone(ctx, 'triangle', 261.63, 261.63, 0, 0.55, 0.055, 0.02);
+    }
+    if (lv >= 2) {
+      scheduleSimpleTone(ctx, 'sine', 1318.51, 1318.51, 0.34, 0.52, 0.08, 0.02);
+    }
+    if (lv >= 3) {
+      scheduleSimpleTone(ctx, 'sine', 1567.98, 1567.98, 0.42, 0.58, 0.085, 0.02);
+      scheduleSimpleTone(ctx, 'sine', 1046.5, 1318.51, 0.5, 0.36, 0.06, 0.02);
+    }
+    if (lv >= 4) {
+      scheduleSimpleTone(ctx, 'sine', 2093, 2093, 0.48, 0.72, 0.075, 0.02);
+      scheduleSimpleTone(ctx, 'triangle', 523.25, 523.25, 0.35, 0.7, 0.05, 0.02);
+    }
     return true;
   }
 
@@ -193,17 +306,21 @@
     }
   }
 
-  function playTreatFeedback() {
+  function playTreatFeedback(opts) {
     try {
-      return playScheduledSound(scheduleTreatFeedback);
+      return playScheduledSound(function (ctx) {
+        return scheduleTreatFeedback(ctx, opts);
+      });
     } catch (error) {
       return Promise.resolve(false);
     }
   }
 
-  function playLevelUpCheer() {
+  function playLevelUpCheer(opts) {
     try {
-      return playScheduledSound(scheduleLevelUpCheer);
+      return playScheduledSound(function (ctx) {
+        return scheduleLevelUpCheer(ctx, opts);
+      });
     } catch (error) {
       return Promise.resolve(false);
     }

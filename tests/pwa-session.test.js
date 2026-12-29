@@ -290,7 +290,7 @@ function pixelHex(decoded, x, y) {
 
 test('sw.js 全相对路径预缓存、版本化缓存、离线回退与通知点击唤醒', () => {
   const source = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.match(source, /const CACHE_NAME = 'timedemo-shell-v2';/);
+  assert.match(source, /const CACHE_NAME = 'timedemo-shell-v3';/);
   assert.match(source, /notificationclick/);
   assert.match(source, /clients\.claim\(\)/);
   assert.match(source, /timedemo-shell-/);
@@ -350,7 +350,7 @@ test('index.html 与 serve.mjs：iOS 主屏 meta、脚本顺序、动态 manifes
   assert.ok(sessionScript > 0 && sessionScript < appScript);
   assert.ok(pwaScript > appScript);
   const scripts = html.match(/<script\b[^>]*src="\.\/src\/[^"]+"[^>]*><\/script>/g) || [];
-  assert.equal(scripts.length, 13, '应为既有 11 个脚本 + session-storage + pwa');
+  assert.equal(scripts.length, 16, '应为既有 11 个脚本 + session-storage + pwa + 商店 3 脚本');
   scripts.forEach((tag) => {
     assert.ok(tag.includes('defer'), `脚本必须 defer：${tag}`);
     assert.ok(!tag.includes('type="module"'), `严禁 ES Module：${tag}`);

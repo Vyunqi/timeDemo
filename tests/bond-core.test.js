@@ -123,10 +123,10 @@ test('bond-core 导出常量精确符合蓝图冻结值', () => {
   assert.ok(Object.isFrozen(Core.LEVELS));
   const expectedLevels = [
     [0, 'stranger', '初识', 0],
-    [1, 'familiar', '熟悉', 12],
-    [2, 'close', '亲密', 30],
-    [3, 'bestFriend', '挚友', 55],
-    [4, 'soulmate', '灵魂伴侣', 85],
+    [1, 'familiar', '熟悉', 18],
+    [2, 'close', '亲密', 50],
+    [3, 'bestFriend', '挚友', 100],
+    [4, 'soulmate', '灵魂伴侣', 180],
   ];
   expectedLevels.forEach(([index, id, name, threshold]) => {
     const level = Core.LEVELS[index];
@@ -333,7 +333,7 @@ test('自然专注完成：+1 零食、+4 好感、记录专注次数且不可�
 });
 
 test('满袋完成专注：treats=9 不溢出但好感照常 +4；8→9 正常 +1', () => {
-  const cappedState = stateWithPet({ affection: 10, treats: 9 });
+  const cappedState = stateWithPet({ affection: 16, treats: 9 });
   const capped = Core.applyFocusCompletion(cappedState, { mode: 'focus', token: 'c-full' });
   assert.equal(capped.ok, true);
   assert.equal(capped.treatsBefore, 9);
@@ -341,11 +341,11 @@ test('满袋完成专注：treats=9 不溢出但好感照常 +4；8→9 正常 +
   assert.equal(capped.gainedTreats, 0);
   assert.equal(capped.treatsCapped, true);
   assert.equal(capped.gainedAffection, 4);
-  assert.equal(capped.affectionAfter, 14);
+  assert.equal(capped.affectionAfter, 20);
   assert.equal(capped.state.treats, 9);
-  assert.equal(capped.state.pets.cat.affection, 14);
+  assert.equal(capped.state.pets.cat.affection, 20);
   assert.equal(capped.state.pets.cat.focusCompletedCount, 1);
-  assert.equal(capped.leveledUp, true); // 10→14 跨过 12 熟悉
+  assert.equal(capped.leveledUp, true); // 16→20 跨过 18 熟悉
 
   const nearFull = Core.applyFocusCompletion(stateWithPet({ treats: 8 }), {
     mode: 'focus',
@@ -367,7 +367,7 @@ test('好感度硬上限 999：封顶不再增长、进度保持满级且不再�
   assert.equal(result.leveledUp, false);
   assert.equal(result.treatsAfter, 1);
   assert.equal(Core.getProgress(999).isMax, true);
-  assert.equal(Core.getProgress(999).text, '85 · MAX');
+  assert.equal(Core.getProgress(999).text, '180 · MAX');
 });
 
 test('零奖励红线：非 focus 模式（shortBreak / longBreak / skip / 非法值）严格不发奖', () => {
@@ -569,7 +569,7 @@ test('投喂冷却：999ms 拒绝、1000ms 通过；冷却内拒绝不扣零食�
   assert.equal(at1000.treatsAfter, 1);
   assert.equal(at1000.gainedAffection, 6);
   assert.equal(at1000.affectionAfter, 12);
-  assert.equal(at1000.leveledUp, true);
+  assert.equal(at1000.leveledUp, false); // 6→12 尚未到新阈值 18
   assert.equal(at1000.state.lastFedAt, 11000);
 
   // getCooldownRemaining 精确计算
@@ -614,18 +614,18 @@ test('时钟回拨视为冷却结束且投喂后重置 lastFedAt；非法 atMs �
 
 /* -------------------- 等级、修饰器与进度 -------------------- */
 
-test('5 档好感阈值边界（0/11/12/29/30/54/55/84/85/120/999）精准映射', () => {
+test('5 档好感阈值边界（0/17/18/49/50/99/100/179/180/250/999）精准映射', () => {
   const cases = [
     [0, 0, 'stranger', '初识'],
-    [11, 0, 'stranger', '初识'],
-    [12, 1, 'familiar', '熟悉'],
-    [29, 1, 'familiar', '熟悉'],
-    [30, 2, 'close', '亲密'],
-    [54, 2, 'close', '亲密'],
-    [55, 3, 'bestFriend', '挚友'],
-    [84, 3, 'bestFriend', '挚友'],
-    [85, 4, 'soulmate', '灵魂伴侣'],
-    [120, 4, 'soulmate', '灵魂伴侣'],
+    [17, 0, 'stranger', '初识'],
+    [18, 1, 'familiar', '熟悉'],
+    [49, 1, 'familiar', '熟悉'],
+    [50, 2, 'close', '亲密'],
+    [99, 2, 'close', '亲密'],
+    [100, 3, 'bestFriend', '挚友'],
+    [179, 3, 'bestFriend', '挚友'],
+    [180, 4, 'soulmate', '灵魂伴侣'],
+    [250, 4, 'soulmate', '灵魂伴侣'],
     [999, 4, 'soulmate', '灵魂伴侣'],
   ];
   cases.forEach(([affection, index, id, name]) => {
@@ -682,10 +682,10 @@ test('5 档 modifiers 精准映射（tier / accessories / aura / actionBoost / l
 });
 
 test('leveledUp 跨级判定：投喂与专注跨越阈值时精确触发', () => {
-  // 投喂 6→12：初识→熟悉
-  const feedCross = Core.applyFeed(stateWithPet({ affection: 6 }), { atMs: 2000 });
+  // 投喂 12→18：初识→熟悉
+  const feedCross = Core.applyFeed(stateWithPet({ affection: 12 }), { atMs: 2000 });
   assert.equal(feedCross.ok, true);
-  assert.equal(feedCross.affectionAfter, 12);
+  assert.equal(feedCross.affectionAfter, 18);
   assert.equal(feedCross.levelIndexBefore, 0);
   assert.equal(feedCross.levelIndexAfter, 1);
   assert.equal(feedCross.leveledUp, true);
@@ -702,35 +702,37 @@ test('leveledUp 跨级判定：投喂与专注跨越阈值时精确触发', () =
   assert.equal(feedNoCross.leveledUp, false);
   assert.equal(feedNoCross.affectionAfter, 6);
 
-  // 投喂 27→33：熟悉→亲密；82→88：挚友→灵魂伴侣；85→91 满级不再升级
-  assert.equal(Core.applyFeed(stateWithPet({ affection: 27 }), { atMs: 1 }).leveledUp, true);
-  assert.equal(Core.applyFeed(stateWithPet({ affection: 27 }), { atMs: 1 }).levelIndexAfter, 2);
-  assert.equal(Core.applyFeed(stateWithPet({ affection: 82 }), { atMs: 1 }).leveledUp, true);
-  assert.equal(Core.applyFeed(stateWithPet({ affection: 82 }), { atMs: 1 }).levelIndexAfter, 4);
-  const maxed = Core.applyFeed(stateWithPet({ affection: 85 }), { atMs: 1 });
+  // 投喂 44→50：熟悉→亲密；94→100：亲密→挚友；176→182：挚友→灵魂伴侣；180→186 满级不再升级
+  assert.equal(Core.applyFeed(stateWithPet({ affection: 44 }), { atMs: 1 }).leveledUp, true);
+  assert.equal(Core.applyFeed(stateWithPet({ affection: 44 }), { atMs: 1 }).levelIndexAfter, 2);
+  assert.equal(Core.applyFeed(stateWithPet({ affection: 94 }), { atMs: 1 }).leveledUp, true);
+  assert.equal(Core.applyFeed(stateWithPet({ affection: 94 }), { atMs: 1 }).levelIndexAfter, 3);
+  assert.equal(Core.applyFeed(stateWithPet({ affection: 176 }), { atMs: 1 }).leveledUp, true);
+  assert.equal(Core.applyFeed(stateWithPet({ affection: 176 }), { atMs: 1 }).levelIndexAfter, 4);
+  const maxed = Core.applyFeed(stateWithPet({ affection: 180 }), { atMs: 1 });
   assert.equal(maxed.levelIndexAfter, 4);
   assert.equal(maxed.leveledUp, false);
-  assert.equal(maxed.affectionAfter, 91);
+  assert.equal(maxed.affectionAfter, 186);
 
-  // 专注 8→12：跨越熟悉；7→11：不升级；84→88：挚友→灵魂伴侣
-  const focusCross = Core.applyFocusCompletion(stateWithPet({ affection: 8 }), {
+  // 专注 14→18：跨越熟悉；13→17：不升级；176→180：挚友→灵魂伴侣
+  const focusCross = Core.applyFocusCompletion(stateWithPet({ affection: 14 }), {
     mode: 'focus',
     token: 'f1',
   });
-  assert.equal(focusCross.affectionAfter, 12);
+  assert.equal(focusCross.affectionAfter, 18);
   assert.equal(focusCross.leveledUp, true);
   assert.equal(focusCross.levelIndexAfter, 1);
-  const focusNoCross = Core.applyFocusCompletion(stateWithPet({ affection: 7 }), {
+  const focusNoCross = Core.applyFocusCompletion(stateWithPet({ affection: 13 }), {
     mode: 'focus',
     token: 'f2',
   });
-  assert.equal(focusNoCross.affectionAfter, 11);
+  assert.equal(focusNoCross.affectionAfter, 17);
   assert.equal(focusNoCross.leveledUp, false);
-  const focusTop = Core.applyFocusCompletion(stateWithPet({ affection: 84 }), {
+  const focusTop = Core.applyFocusCompletion(stateWithPet({ affection: 176 }), {
     mode: 'focus',
     token: 'f3',
   });
-  assert.equal(focusTop.affectionAfter, 88);
+  assert.equal(focusTop.affectionAfter, 180);
   assert.equal(focusTop.leveledUp, true);
   assert.equal(focusTop.levelIndexAfter, 4);
   assert.equal(focusTop.modifiers.aura, 'radiant');
@@ -746,35 +748,37 @@ test('getProgress 进度条数值与满级显示文案', () => {
       isMax: Core.getProgress(0).isMax,
       text: Core.getProgress(0).text,
     },
-    { levelIndex: 0, current: 0, max: 12, percent: 0, isMax: false, text: '0/12' }
+    { levelIndex: 0, current: 0, max: 18, percent: 0, isMax: false, text: '0/18' }
   );
-  assert.equal(Core.getProgress(6).text, '6/12');
-  assert.equal(Core.getProgress(6).percent, 50);
+  assert.equal(Core.getProgress(6).text, '6/18');
+  assert.equal(Core.getProgress(6).percent, 33);
 
   const familiar = Core.getProgress(18);
   assert.equal(familiar.levelIndex, 1);
   assert.equal(familiar.current, 18);
-  assert.equal(familiar.max, 30);
-  assert.equal(familiar.percent, 60);
-  assert.equal(familiar.text, '18/30');
+  assert.equal(familiar.max, 50);
+  assert.equal(familiar.percent, 36);
+  assert.equal(familiar.text, '18/50');
   assert.equal(familiar.isMax, false);
 
-  assert.equal(Core.getProgress(30).max, 55);
-  assert.equal(Core.getProgress(30).percent, 55);
-  assert.equal(Core.getProgress(84).percent, 99);
-  assert.equal(Core.getProgress(84).text, '84/85');
+  assert.equal(Core.getProgress(50).max, 100);
+  assert.equal(Core.getProgress(50).percent, 50);
+  assert.equal(Core.getProgress(100).max, 180);
+  assert.equal(Core.getProgress(100).percent, 56);
+  assert.equal(Core.getProgress(179).percent, 99);
+  assert.equal(Core.getProgress(179).text, '179/180');
 
-  [85, 120, 999].forEach((value) => {
+  [180, 250, 999].forEach((value) => {
     const maxed = Core.getProgress(value);
     assert.equal(maxed.isMax, true);
     assert.equal(maxed.levelIndex, 4);
-    assert.equal(maxed.current, 85);
-    assert.equal(maxed.max, 85);
+    assert.equal(maxed.current, 180);
+    assert.equal(maxed.max, 180);
     assert.equal(maxed.percent, 100);
-    assert.equal(maxed.text, '85 · MAX');
+    assert.equal(maxed.text, '180 · MAX');
   });
-  assert.equal(Core.getProgress(-5).text, '0/12');
-  assert.equal(Core.getProgress('18').text, '0/12');
+  assert.equal(Core.getProgress(-5).text, '0/18');
+  assert.equal(Core.getProgress('18').text, '0/18');
 });
 
 test('getLevelBadgeText 与 getUnlockedBehaviors 展示与解锁信息', () => {

@@ -68,7 +68,7 @@
       index: 1,
       id: 'familiar',
       name: '熟悉',
-      threshold: 12,
+      threshold: 18,
       modifiers: {
         tier: 1,
         accessories: ['collar'],
@@ -81,7 +81,7 @@
       index: 2,
       id: 'close',
       name: '亲密',
-      threshold: 30,
+      threshold: 50,
       modifiers: {
         tier: 2,
         accessories: ['collar', 'charm'],
@@ -101,7 +101,7 @@
       index: 3,
       id: 'bestFriend',
       name: '挚友',
-      threshold: 55,
+      threshold: 100,
       modifiers: {
         tier: 2,
         accessories: ['collar', 'charm', 'sparkle'],
@@ -122,7 +122,7 @@
       index: 4,
       id: 'soulmate',
       name: '灵魂伴侣',
-      threshold: 85,
+      threshold: 180,
       modifiers: {
         tier: 3,
         accessories: ['collar', 'charm', 'sparkle', 'crown'],
@@ -889,6 +889,109 @@
     };
   }
 
+  // 特殊零食投喂（商店专属库存由 shop 模块管理，本函数只更新好感与共享冷却）
+  function applySpecialFeed(state, event) {
+    const safe = normalizeState(state);
+    const evt = isPlainObject(event) ? event : {};
+    const petId = safe.activePetId;
+    const beforeBucket = getPetBucket(safe, petId);
+    const levelBefore = getLevelForAffection(beforeBucket.affection);
+    const atMs = evt.atMs;
+
+    if (typeof atMs !== 'number' || !isFinite(atMs)) {
+      return buildRejectedResult(state, safe, 'invalid-time', {
+        cooldownRemainingMs: 0,
+        treatId: typeof evt.treatId === 'string' ? evt.treatId : null,
+        treatName: typeof evt.treatName === 'string' ? evt.treatName : '',
+        gainedAffection: 0,
+      });
+    }
+
+    const treatId = typeof evt.treatId === 'string' ? evt.treatId.trim() : '';
+    if (!treatId) {
+      return buildRejectedResult(state, safe, 'invalid-treat', {
+        atMs: atMs,
+        cooldownRemainingMs: 0,
+        gainedAffection: 0,
+      });
+    }
+
+    const rawGain = evt.affectionGain;
+    if (
+      typeof rawGain !== 'number' ||
+      !isFinite(rawGain) ||
+      Math.floor(rawGain) !== rawGain ||
+      rawGain < 1 ||
+      rawGain > 50
+    ) {
+      return buildRejectedResult(state, safe, 'invalid-affection', {
+        atMs: atMs,
+        treatId: treatId,
+        treatName: typeof evt.treatName === 'string' ? evt.treatName : '',
+        cooldownRemainingMs: getCooldownRemaining(safe, atMs),
+        gainedAffection: 0,
+      });
+    }
+
+    const remaining = getCooldownRemaining(safe, atMs);
+    if (remaining > 0) {
+      return buildRejectedResult(state, safe, 'cooldown', {
+        atMs: atMs,
+        treatId: treatId,
+        treatName: typeof evt.treatName === 'string' ? evt.treatName : '',
+        cooldownRemainingMs: remaining,
+        gainedAffection: 0,
+      });
+    }
+
+    const treatName = typeof evt.treatName === 'string' && evt.treatName.trim()
+      ? evt.treatName
+      : getTreatName(petId);
+    const affectionBefore = beforeBucket.affection;
+    const affectionAfter = Math.min(MAX_AFFECTION, affectionBefore + rawGain);
+    const gainedAffection = affectionAfter - affectionBefore;
+    const levelAfter = getLevelForAffection(affectionAfter);
+
+    const pets = clonePets(safe.pets);
+    pets[petId] = {
+      affection: affectionAfter,
+      fedCount: beforeBucket.fedCount + 1,
+      focusCompletedCount: beforeBucket.focusCompletedCount,
+    };
+
+    const nextState = {
+      schemaVersion: safe.schemaVersion,
+      treats: safe.treats,
+      activePetId: petId,
+      lastFedAt: Math.floor(atMs),
+      pets: pets,
+    };
+    preserveRuntimeToken(nextState, state);
+
+    return {
+      ok: true,
+      reason: 'ok',
+      state: nextState,
+      petId: petId,
+      treatId: treatId,
+      treatName: treatName,
+      gainedAffection: gainedAffection,
+      affectionBefore: affectionBefore,
+      affectionAfter: affectionAfter,
+      levelBefore: levelBefore,
+      levelAfter: levelAfter,
+      levelIndexBefore: levelBefore.index,
+      levelIndexAfter: levelAfter.index,
+      leveledUp: levelAfter.index > levelBefore.index,
+      modifiers: getModifiers(levelAfter.index),
+      treatsBefore: safe.treats,
+      treatsAfter: safe.treats,
+      gainedTreats: 0,
+      atMs: atMs,
+      cooldownRemainingMs: FEED_COOLDOWN_MS,
+    };
+  }
+
   // 切换当前宠物：全局零食与冷却共享，新宠物首次出现自动初始化为 0（初识）
   function setActivePet(state, petId) {
     const safe = normalizeState(state);
@@ -1024,6 +1127,7 @@
     getCooldownRemaining: getCooldownRemaining,
     applyFocusCompletion: applyFocusCompletion,
     applyFeed: applyFeed,
+    applySpecialFeed: applySpecialFeed,
     setActivePet: setActivePet,
     getLevelUpLine: getLevelUpLine,
     getFocusRewardLine: getFocusRewardLine,

@@ -234,6 +234,30 @@
       });
       return true;
     }
+    if (variant === 'shopBuy') {
+      scheduleSimpleTone(ctx, 'triangle', 659.25, 659.25, 0, 0.08, 0.09, 0.014);
+      scheduleSimpleTone(ctx, 'sine', 987.77, 987.77, 0.06, 0.11, 0.09, 0.014);
+      scheduleSimpleTone(ctx, 'sine', 1318.5, 1318.5, 0.12, 0.22, 0.1, 0.014);
+      return true;
+    }
+    if (variant === 'coinGain') {
+      scheduleSimpleTone(ctx, 'sine', 784, 784, 0, 0.11, 0.09, 0.014);
+      scheduleSimpleTone(ctx, 'sine', 1046.5, 1046.5, 0.07, 0.18, 0.1, 0.014);
+      return true;
+    }
+    if (variant === 'specialMagic') {
+      [523.25, 587.33, 659.25, 783.99, 1046.5, 1318.5].forEach(function (frequency, index) {
+        scheduleSimpleTone(ctx, 'sine', frequency, frequency, index * 0.055, 0.24, 0.085, 0.014);
+      });
+      return true;
+    }
+    if (variant === 'specialFeast') {
+      [523.25, 659.25, 783.99, 1046.5].forEach(function (frequency, index) {
+        scheduleSimpleTone(ctx, 'triangle', frequency, frequency, index * 0.07, 0.32, 0.1, 0.014);
+      });
+      scheduleSimpleTone(ctx, 'sine', 1567.98, 1567.98, 0.28, 0.42, 0.09, 0.014);
+      return true;
+    }
     if (variant !== 'feed') {
       return scheduleTreatBase(ctx, null);
     }

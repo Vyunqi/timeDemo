@@ -1,6 +1,6 @@
 ---
 name: cream-pixel-art-system
-description: 规范 timeDemo 24×24 奶油像素宠物、15 核心动作帧 + 11 扩展姿势（EXTRA_POSES）、18×18 像素头像、10×8 专属零食、4 档好感配饰、三态迷你书桌背景与 Canvas 整数倍渲染。新建或修改像素精灵、调色板、锚点、动画状态机或做像素视觉拼图验收时必读。
+description: 规范 timeDemo 24×24 奶油像素宠物、15 核心动作帧 + 11 扩展姿势（EXTRA_POSES）+ 12 V2 姿势（V2_POSES）、18×18 像素头像、10×8 专属零食、4 档好感配饰、三态迷你书桌背景与 Canvas 整数倍渲染。新建或修改像素精灵、调色板、锚点、动画状态机或做像素视觉拼图验收时必读。
 ---
 
 # Cream Pixel Art System（`timeDemo` 奶油像素美术与动效规范）
@@ -40,6 +40,13 @@ description: 规范 timeDemo 24×24 奶油像素宠物、15 核心动作帧 + 11
 - 微生活节奏：待机 `microTimer` 初始 `>= 5.2s` 且不改变既有 `walk 15px/s`、`sit/nap` 随机判定顺序；专注期 `focusBlink` 每 `3.6–5.8s` 慢眨 `140ms`；`shortBreak` Lv.1+ 使用“坐/眨眼 → stretch1/2 → yawn → peekL/R → petHappy 轻跳”6.4s 舒展循环；待机坐→nap 前由 `yawn` 0.65s 过渡桥接（Lv.1+）。
 - 扩展粒子：新增 `bigHeart`、`note`、`star` 三种粒子（沿用奶油暖棕/粉/金色与 28 粒子上限；`crumb` 颜色取当前实际投喂零食的 `crumbColor`）。
 
+### 2.1.2 12 个 V2 姿势（`V2_POSES` / `V2_FRAMES` / `V2_ANCHORS`）
+
+- 固定顺序：`groom1`、`groom2`、`wag1`、`wag2`、`pounce1`、`pounce2`、`purr1`、`purr2`、`nuzzle1`、`nuzzle2`、`dangle1`、`dangle2`（4 物种共 48 帧，独立于 `POSES` / `EXTRA_POSES`）。
+- 同样遵守 24×24、当前物种 14 色键、自动 `k` 描边、非透明像素 `> 60`、冻结与确定性生成；锚点仍为 8 字段 `{ headY, neckY, charmY, crownX, crownY, mouthX, mouthY, isSleep }`（`pounce1` 四足物种 `isSleep=true` 隐藏颈饰；`nuzzle1/2` 的 `crownX` 为 8/10；`wag1/2` 为 8/10；其余 `crownX=9`；`purr1/2` 的 `neckY=headY+9`）。
+- 查询统一走 `hasPoseFrame` / `getPoseFrame` / `getPoseAnchor`，顺序 `FRAMES → EXTRA_FRAMES → V2_FRAMES → stand`；不得把 V2 键并入 `POSES` / `EXTRA_POSES` / `EXTRA_FRAMES` / `EXTRA_ANCHORS`（旧 60 帧 SHA 与 11 扩展键集合被单测锁死）。
+- V2 互动（长按撸毛/双击贴贴/扑跃/拎起/玩具/礼物/表情气泡/专注纪念物）的纯逻辑与 10×10 玩具/表情/礼物矩阵在 `src/pet-play.js`（`tests/pet-play.test.js` 护航）；帧缓存上限 `FRAME_CACHE_LIMIT = 512`（4 物种 × 38 姿势 × 2 镜像 = 304 格，留 208 格余量），主窗与 PiP 共用。
+
 ### 2.2 18×18 像素头像（`MINI_HEADS` & `buildMiniPixelSvg`）
 
 - 尺寸 `MINI_SIZE = 18`，从 `FRAMES[species].stand` 自动裁切：列 `slice(3, 21)`（`x = 3..20`），行 `startY .. startY + 17`（企鹅 `startY = 3`，其余 `startY = 1`，越界补 `.`）。
@@ -71,7 +78,7 @@ description: 规范 timeDemo 24×24 奶油像素宠物、15 核心动作帧 + 11
 - **固定摆件与专注道具**：左盆栽 + 右书堆；仅在 `ambientAction === 'focus' && species !== 'penguin'` 时于 `studyX = Math.round(stageWidth * 0.36)` 绘制桌面摊开小书（企鹅专注戴耳机，不画书）。
 - **1:1 整数等比 Canvas 策略（`src/pet-view.js`）**：
   - `measureCanvas()` 按 `dpr = Math.min(3, devicePixelRatio || 1)` 与 `scale = Math.max(2, Math.round((cssH * dpr) / 36))` 计算整数像素倍率；设置 `ctx.setTransform(pixelScale, 0, 0, pixelScale, 0, 0)` 与 `ctx.imageSmoothingEnabled = false`，绘制坐标全部取整。
-  - CSS 同步声明 `image-rendering: crisp-edges; image-rendering: pixelated;`（`.pet-pixel-canvas`、`.pet-mini-svg`）；离屏帧缓存 `getFrameCanvas` 上限 `320`（容纳 4 物种 × 26 姿势 × 2 镜像 = 208 帧并留余量）。
+  - CSS 同步声明 `image-rendering: crisp-edges; image-rendering: pixelated;`（`.pet-pixel-canvas`、`.pet-mini-svg`）；离屏帧缓存 `getFrameCanvas` 上限 `512`（`FRAME_CACHE_LIMIT`，容纳 4 物种 × 38 姿势 × 2 镜像 = 304 帧并留余量）。
 - **`≤50ms` 补帧平滑状态机**：
   - rAF 回调中将帧耗时夹取至 `≤200ms`，按每片 `≤50ms` 循环调用 `stepPixelStage(stageState, slice, rng)`（核心内同步夹取 `dt ∈ [0, 0.05]`）。
   - 页面隐藏（`visibilitychange`）或 `pagehide` 必须停止循环；粒子池上限 `28`（`crumb` 受重力 `vy += 85 * dt`）。
@@ -83,7 +90,7 @@ description: 规范 timeDemo 24×24 奶油像素宠物、15 核心动作帧 + 11
 
 凡新增或修改像素精灵、动作帧、零食、配饰或书桌主题，必须全部通过以下两道门禁才算完稿：
 
-1. **Node 矩阵与契约校验**：运行 `node --check src/pet-pixels.js`、`node --check src/pet-view.js` 与 `npm test`，确保 `tests/pet-pixels.test.js`、`tests/pet-actions.test.js` 全绿（24×24 尺寸、14 色键合法且无 `#000000`、无未知字符、轮廓 `k` 存在、非透明像素阈值、18×18 SVG rect 计数、10×8 零食、4×7 皇冠、旧 60 帧校验和零变化、扩展 44 帧与 `EXTRA_ANCHORS` 边界、全量 `ANCHORS` 边界）。
+1. **Node 矩阵与契约校验**：运行 `node --check src/pet-pixels.js`、`node --check src/pet-view.js`、`node --check src/pet-play.js` 与 `npm test`，确保 `tests/pet-pixels.test.js`、`tests/pet-actions.test.js`、`tests/pet-play.test.js` 全绿（24×24 尺寸、14 色键合法且无 `#000000`、无未知字符、轮廓 `k` 存在、非透明像素阈值、18×18 SVG rect 计数、10×8 零食、4×7 皇冠、旧 60 帧校验和零变化、扩展 44 帧与 `EXTRA_ANCHORS` 边界、V2 48 帧与 `V2_ANCHORS` 边界、全量 `ANCHORS` 边界）。
 2. **无头浏览器拼图实拍核对**：使用本地临时预览页（不提交入仓）经无头浏览器输出拼图截图，逐项肉眼/像素核对零错位：
    - **全帧网格**：目标物种 15 核心动作帧 + 11 扩展姿势（含水平镜像）脚底齐平 `DESK_TOP_Y`、无断边/错位/孤立杂点；
    - **满级配饰叠合**：4 配饰（`collar` + `charm` + `sparkle` + `crown`）叠加在 `stand`/`sit`/`focus1`/`sleep1`/`celebrate1` 帧上不偏位、不裁顶，且睡眠态隐藏 `collar`/`charm`；

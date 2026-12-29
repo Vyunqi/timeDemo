@@ -115,6 +115,10 @@
     return resolveDep('PomodoroPwa', './pwa.js');
   }
 
+  function getPetPlay() {
+    return resolveDep('PomodoroPetPlay', './pet-play.js');
+  }
+
   function getBridge() {
     try {
       if (typeof globalThis === 'undefined') return null;
@@ -586,6 +590,9 @@
       : modifiers.levelIndex;
     const levelName = safeTrimmedString(bond.levelName) || '';
     const badgeText = safeTrimmedString(bond.badgeText) || '';
+    const focusCompletedCount = isFiniteNumber(bond.focusCompletedCount)
+      ? Math.max(0, Math.floor(bond.focusCompletedCount))
+      : 0;
 
     return {
       mode: mode,
@@ -621,6 +628,7 @@
       levelIndex: levelIndex,
       levelName: levelName,
       badgeText: badgeText,
+      focusCompletedCount: focusCompletedCount,
       reducedMotion: src.reducedMotion === true,
     };
   }
@@ -647,7 +655,7 @@
     'body[data-status="running"] .dp-status-dot{animation:dpPulse 2.2s ease-in-out infinite}',
     '@keyframes dpPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.82)}}',
     '.dp-digits{flex:none;font-family:"SF Mono","JetBrains Mono","Cascadia Mono",Consolas,ui-monospace,monospace;font-size:22px;font-weight:700;line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:var(--text-primary)}',
-    '.dp-stage{position:relative;height:72px;flex:0 0 72px;border-radius:10px;overflow:hidden;background:#FFF8F0;box-shadow:inset 0 0 0 1.5px var(--border-subtle);cursor:pointer}',
+    '.dp-stage{position:relative;height:72px;flex:0 0 72px;border-radius:10px;overflow:hidden;background:#FFF8F0;box-shadow:inset 0 0 0 1.5px var(--border-subtle);cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}',
     '.dp-canvas{display:block;width:100%;height:100%;image-rendering:crisp-edges;image-rendering:pixelated;pointer-events:none}',
     '.dp-speech{position:absolute;top:4px;left:6px;max-width:calc(100% - 12px);padding:1px 7px;border-radius:999px;background:rgba(255,255,255,.90);border:1px solid var(--border-subtle);font-size:10px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;opacity:1;transition:opacity 180ms ease}',
     '.dp-speech.is-empty{opacity:0}',
@@ -730,6 +738,14 @@
   let pipResizeObserver = null;
   let pipPageHideListener = null;
   let pipResizeListener = null;
+  let pipPlaySnap = null;
+  let pipFocusCount = 0;
+  let pipMirroredReaction = null;
+  let pipLongPressTimer = null;
+  let pipSuppressClickUntil = 0;
+  let pipHoldStartX = 0;
+  let pipHoldStartY = 0;
+  let pipHoldMoved = false;
 
   function isPipOpen() {
     try {
@@ -874,6 +890,24 @@
     return null;
   }
 
+  function readPlaySnapshotFromBridge(bridge) {
+    try {
+      if (bridge && typeof bridge.getPlaySnapshot === 'function') {
+        const snapshot = bridge.getPlaySnapshot();
+        if (snapshot && typeof snapshot === 'object') return snapshot;
+      }
+    } catch (error) {
+      /* 忽略 */
+    }
+    try {
+      const petSnap = readPetSnapshotFromBridge(bridge);
+      if (petSnap && petSnap.play && typeof petSnap.play === 'object') return petSnap.play;
+    } catch (error) {
+      /* 忽略 */
+    }
+    return null;
+  }
+
   function callTickNow() {
     const bridge = getBridge();
     if (!bridge || typeof bridge.tickNow !== 'function') {
@@ -923,7 +957,12 @@
     const key = species + '|' + pose + '|' + (flip ? '1' : '0');
     const cached = pipFrameCache.get(key);
     if (cached) return cached;
-    if (pipFrameCache.size >= 320) pipFrameCache.clear();
+    const PixelsForLimit = getPetPixels();
+    const frameLimit =
+      PixelsForLimit && typeof PixelsForLimit.FRAME_CACHE_LIMIT === 'number'
+        ? PixelsForLimit.FRAME_CACHE_LIMIT
+        : 512;
+    if (pipFrameCache.size >= frameLimit) pipFrameCache.clear();
     const doc = pipDoc || (typeof document !== 'undefined' ? document : null);
     const Pixels = getPetPixels();
     if (!doc || !Pixels) return null;
@@ -986,7 +1025,9 @@
     ctx.fillRect(x + 1, y + 1, 1, 1);
   }
 
-  function drawPipDeskDecor(ctx, width, theme, state, offset) {
+  function drawPipDeskDecor(ctx, width, theme, state, offset, focusCount) {
+    const focusDone =
+      typeof focusCount === 'number' && isFinite(focusCount) ? Math.max(0, Math.floor(focusCount)) : 0;
     ctx.fillStyle = theme.leaf;
     ctx.fillRect(6, 19, 2, 1);
     ctx.fillRect(4, 21, 2, 1);
@@ -998,6 +1039,31 @@
     ctx.fillRect(5, 24, 4, 4);
     ctx.fillStyle = theme.potRim;
     ctx.fillRect(4, 23, 6, 1);
+    if (focusDone >= 1) {
+      ctx.fillStyle = '#F4979C';
+      ctx.fillRect(6, 18, 2, 1);
+      ctx.fillStyle = '#FFF7D6';
+      ctx.fillRect(7, 17, 1, 1);
+    }
+    if (focusDone >= 5) {
+      ctx.fillStyle = '#5A392B';
+      ctx.fillRect(23, 12, 4, 4);
+      ctx.fillStyle = '#E8F4FA';
+      ctx.fillRect(24, 13, 2, 2);
+      ctx.fillStyle = '#F6C453';
+      ctx.fillRect(24, 14, 2, 1);
+      ctx.fillStyle = '#C97A57';
+      ctx.fillRect(24, 11, 2, 1);
+    }
+    if (focusDone >= 25) {
+      const tw = state.reducedMotion ? 0 : Math.floor(state.time * 2) % 2;
+      ctx.fillStyle = '#E5B977';
+      ctx.fillRect(14, 4, 1, 3);
+      ctx.fillRect(24, 4, 1, 2);
+      ctx.fillStyle = tw === 0 ? '#F6C453' : '#FFF3B8';
+      ctx.fillRect(14, 7, 1, 1);
+      ctx.fillRect(24, 6, 1, 1);
+    }
 
     const bx = width - 17;
     ctx.fillStyle = theme.book2;
@@ -1010,6 +1076,16 @@
     ctx.fillRect(bx + 1, 25, 10, 1);
     ctx.fillStyle = theme.edge;
     ctx.fillRect(bx, 27, 12, 1);
+    if (focusDone >= 10) {
+      const tx = bx - 7;
+      ctx.fillStyle = '#5A392B';
+      ctx.fillRect(tx + 1, 26, 4, 2);
+      ctx.fillStyle = '#F6C453';
+      ctx.fillRect(tx + 1, 22, 4, 3);
+      ctx.fillRect(tx + 2, 25, 2, 1);
+      ctx.fillStyle = '#FFF3B8';
+      ctx.fillRect(tx + 2, 22, 1, 2);
+    }
 
     if (state.ambientAction === 'focus' && state.species !== 'penguin') {
       const studyX = Math.round(state.stageWidth * 0.36);
@@ -1041,13 +1117,15 @@
     if (!Pixels) return;
     const species = Pixels.PALETTES[state.species] ? state.species : 'cat';
     const hasFrame =
-      Pixels.FRAMES[species] && Pixels.FRAMES[species][state.pose]
-        ? true
-        : Pixels.EXTRA_FRAMES &&
-          Pixels.EXTRA_FRAMES[species] &&
-          Pixels.EXTRA_FRAMES[species][state.pose]
+      typeof Pixels.hasPoseFrame === 'function'
+        ? Pixels.hasPoseFrame(species, state.pose)
+        : Pixels.FRAMES[species] && Pixels.FRAMES[species][state.pose]
           ? true
-          : false;
+          : Pixels.EXTRA_FRAMES &&
+            Pixels.EXTRA_FRAMES[species] &&
+            Pixels.EXTRA_FRAMES[species][state.pose]
+            ? true
+            : false;
     const pose = hasFrame ? state.pose : 'stand';
     const ox = Math.round(state.x) + pipStageOffset;
     const oy = Math.round(state.y);
@@ -1134,7 +1212,10 @@
     const rx = state.reaction;
     if (!rx || rx.type !== 'eat' || !rx.treat || rx.treat.bites <= 0) return;
     if (rx.treat.waitDomFly && rx.treat.waitDomFly > 0) return;
-    const treat = Pixels.TREATS[rx.treat.id];
+    const treat =
+      typeof Pixels.getTreat === 'function'
+        ? Pixels.getTreat(rx.treat.id)
+        : Pixels.TREATS[rx.treat.id];
     if (!treat) return;
     drawPixelGrid(
       ctx,
@@ -1174,7 +1255,10 @@
       } else if (p.kind === 'note') {
         drawGlyph(ctx, NOTE_GRID, px - 2, py - 2, p.color || '#D96B59');
       } else if (p.kind === 'star') {
-        drawSparkle(ctx, px - 1, py - 1, { g: '#F6C453', r: '#FFF3B8' });
+        drawSparkle(ctx, px - 1, py - 1, {
+          g: p.color || '#F6C453',
+          r: p.color ? '#FFFDF6' : '#FFF3B8',
+        });
       } else {
         ctx.fillStyle = p.color || '#F6C453';
         ctx.fillRect(px, py, 2, 2);
@@ -1217,6 +1301,70 @@
     pipNeedsResize = false;
   }
 
+  function drawPipPlayLayers(ctx) {
+    const Play = getPetPlay();
+    if (!Play || !pipPlaySnap) return;
+    if (pipPlaySnap.toy) {
+      const toy = pipPlaySnap.toy;
+      const def = typeof Play.getToy === 'function' ? Play.getToy(toy.id) : null;
+      if (def) {
+        const tx = Math.round(Math.max(4, Math.min(pipStateWidth - 14, toy.x))) + pipStageOffset;
+        const ty = Math.round(Math.max(2, Math.min(28, toy.y)));
+        ctx.fillStyle = 'rgba(90, 57, 43, 0.16)';
+        ctx.fillRect(tx + 2, 29, 6, 1);
+        Play.drawPixelGrid(ctx, def.grid, tx, ty, def.palette);
+      }
+    }
+    if (
+      pipPlaySnap.gift &&
+      (pipPlaySnap.gift.phase === 'placed' || pipPlaySnap.gift.phase === 'carry')
+    ) {
+      const gift = pipPlaySnap.gift;
+      const def =
+        typeof Play.getGiftForSpecies === 'function'
+          ? Play.getGiftForSpecies(pipStage.species)
+          : null;
+      if (def) {
+        const gx = Math.round(Math.max(4, Math.min(pipStateWidth - 14, gift.x))) + pipStageOffset;
+        const gy = Math.round(Math.max(2, Math.min(28, gift.y)));
+        if (gift.phase === 'placed') {
+          ctx.fillStyle = 'rgba(90, 57, 43, 0.16)';
+          ctx.fillRect(gx + 1, 29, 8, 1);
+        }
+        Play.drawPixelGrid(ctx, def.grid, gx, gy, def.palette);
+      }
+    }
+  }
+
+  function drawPipEmoteLayer(ctx) {
+    const Play = getPetPlay();
+    if (!Play || !pipPlaySnap || !pipPlaySnap.emote || typeof Play.drawEmoteBubble !== 'function') {
+      return;
+    }
+    Play.drawEmoteBubble(
+      ctx,
+      pipPlaySnap.emote,
+      pipStage.x,
+      pipStage.y,
+      pipStageOffset,
+      pipLogicalWidth,
+      { reducedMotion: pipReducedMotion, time: pipStage.time }
+    );
+  }
+
+  function applyPipPlayOverlay() {
+    if (!pipStage || !pipPlaySnap) return;
+    if (typeof pipPlaySnap.overlayPose === 'string' && pipPlaySnap.overlayPose) {
+      pipStage.pose = pipPlaySnap.overlayPose;
+      if (typeof pipPlaySnap.overlayY === 'number' && isFinite(pipPlaySnap.overlayY)) {
+        pipStage.y = Math.max(0, Math.min(7, pipPlaySnap.overlayY));
+      }
+      if (typeof pipPlaySnap.facing === 'number') {
+        pipStage.facing = pipPlaySnap.facing < 0 ? -1 : 1;
+      }
+    }
+  }
+
   function renderPipStage() {
     const Pixels = getPetPixels();
     if (!pipCanvasEl || !pipCanvasCtx || !pipStage || !Pixels) return;
@@ -1254,11 +1402,13 @@
     ctx.fillStyle = theme.shine;
     ctx.fillRect(0, 29, width, 1);
 
-    drawPipDeskDecor(ctx, width, theme, pipStage, pipStageOffset);
+    drawPipDeskDecor(ctx, width, theme, pipStage, pipStageOffset, pipFocusCount);
     drawPipShadow(ctx, pipStage);
+    drawPipPlayLayers(ctx);
     drawPipPetAndAccessories(ctx, pipStage);
     drawPipTreatLayer(ctx, pipStage);
     drawPipParticleLayer(ctx, pipStage);
+    drawPipEmoteLayer(ctx);
     ctx.globalAlpha = 1;
   }
 
@@ -1300,6 +1450,7 @@
       Pixels.triggerPixelReaction(pipStage, safeType, options);
       if (pipReducedMotion) {
         Pixels.stepPixelStage(pipStage, 1);
+        applyPipPlayOverlay();
         renderPipStage();
       }
       return true;
@@ -1315,6 +1466,7 @@
     const petSnap = readPetSnapshotFromBridge(bridge);
     const species = petSnap && petSnap.species ? petSnap.species : 'cat';
     const bondSnap = readBondSnapshotFromBridge(bridge, species);
+    pipPlaySnap = readPlaySnapshotFromBridge(bridge);
     const vm = deriveMiniPetViewModel({
       timer: timerSnap,
       pet: petSnap,
@@ -1324,6 +1476,7 @@
     });
     pipLastSyncAt = isFiniteNumber(nowMs) ? nowMs : Date.now();
     pipLastViewModel = vm;
+    pipFocusCount = isFiniteNumber(vm.focusCompletedCount) ? vm.focusCompletedCount : 0;
 
     if (pipStage) {
       pipStage.mode = vm.mode;
@@ -1393,6 +1546,7 @@
     if (prevStatus !== null && prevStatus !== 'completed' && vm.status === 'completed') {
       const levelIndex = vm.modifiers.levelIndex || 0;
       const reactionType = levelIndex >= 4 ? 'parade' : 'celebrate';
+      pipMirroredReaction = reactionType;
       triggerPipReaction(reactionType, {
         durationMs: reactionType === 'parade' ? 2600 : 2200,
         levelIndex: levelIndex,
@@ -1409,6 +1563,41 @@
       setPipSpeech(completeLine || '这一轮圆满结束啦，辛苦你啦~', 2800);
     } else if (prevStatus === null && force && vm.status === 'completed') {
       /* 打开时已处于完成态：仅展示完成态，不重复庆祝 */
+    }
+
+    const petReaction =
+      vm.activeReaction ||
+      (pipPlaySnap && pipPlaySnap.reaction && pipPlaySnap.reaction.type) ||
+      null;
+    if (petReaction) {
+      if (petReaction !== pipMirroredReaction) {
+        const playReactionType =
+          pipPlaySnap && pipPlaySnap.reaction ? pipPlaySnap.reaction.type : null;
+        if (petReaction !== playReactionType) {
+          const known = ['pet', 'greet', 'celebrate', 'eat', 'levelUp', 'signature', 'heartPose', 'parade'];
+          if (known.indexOf(petReaction) !== -1) {
+            const duration = petReaction === 'pet'
+              ? 1100
+              : petReaction === 'greet'
+                ? 900
+                : petReaction === 'eat'
+                  ? 1600
+                  : petReaction === 'levelUp'
+                    ? 2800
+                    : petReaction === 'signature'
+                      ? 1600
+                      : petReaction === 'heartPose'
+                        ? 1350
+                        : petReaction === 'parade'
+                          ? 2600
+                          : 2200;
+            triggerPipReaction(petReaction, { durationMs: duration });
+          }
+        }
+        pipMirroredReaction = petReaction;
+      }
+    } else {
+      pipMirroredReaction = null;
     }
 
     return vm;
@@ -1442,6 +1631,28 @@
       /* 忽略 */
     }
     return { reactionType: 'pet', combo: 1, line: null };
+  }
+
+  function callPerformPetLongPress() {
+    const bridge = getBridge();
+    try {
+      if (bridge && typeof bridge.performPetLongPress === 'function') {
+        const info = bridge.performPetLongPress(1.5);
+        if (info && typeof info === 'object') return info;
+      }
+    } catch (error) {
+      /* 忽略 */
+    }
+    const petView = resolveDep('PomodoroPetView', './pet-view.js');
+    try {
+      if (petView && typeof petView.performPetLongPress === 'function') {
+        const info = petView.performPetLongPress(1.5);
+        if (info && typeof info === 'object') return info;
+      }
+    } catch (error) {
+      /* 忽略 */
+    }
+    return { ok: false, reactionType: null, line: null };
   }
 
   function handlePipPrimaryAction() {
@@ -1520,6 +1731,7 @@
         domFly: false,
         handoffMs: 0,
       });
+      pipMirroredReaction = 'eat';
       const line = safeTrimmedString(result.line) || '咔嚓咔嚓~ 真好吃！';
       setPipSpeech(line, 2400);
     } else {
@@ -1552,6 +1764,7 @@
     syncViewModel(Date.now(), false);
     const info = callPerformPetTap();
     const reactionType = info && info.reactionType === 'signature' ? 'signature' : 'pet';
+    pipMirroredReaction = reactionType;
     const combo = info && isFiniteNumber(info.combo) ? Math.max(1, Math.floor(info.combo)) : 1;
     triggerPipReaction(reactionType, {
       combo: combo,
@@ -1566,6 +1779,7 @@
 
   function handlePipStageClick(event) {
     if (!isPipOpen() || !pipStage) return;
+    if (Date.now() < pipSuppressClickUntil) return;
     const isSynthetic = !event || event.detail === 0;
     if (isSynthetic) {
       handlePipPetTap();
@@ -1589,11 +1803,10 @@
       setPipSpeech('嘘…正在香甜补觉呢，等长休结束再玩吧~', 2200);
       return;
     }
+    if (pipStage.reaction) return;
     const started = Pixels.commandWalkTo(pipStage, clickX);
     if (started) {
       renderPipStage();
-    } else {
-      handlePipPetTap();
     }
   }
 
@@ -1680,6 +1893,7 @@
         Pixels.stepPixelStage(pipStage, slice);
         remaining -= slice;
       }
+      applyPipPlayOverlay();
     }
     const now = Date.now();
     if (now - pipLastTickAt >= 250) {
@@ -1707,6 +1921,7 @@
         Pixels.stepPixelStage(pipStage, slice);
         remaining -= slice;
       }
+      applyPipPlayOverlay();
     }
     const now = Date.now();
     pipLastTickAt = now;
@@ -1796,6 +2011,18 @@
     pipLastViewModel = null;
     pipReducedMotion = false;
     pipLastTs = null;
+    pipPlaySnap = null;
+    pipFocusCount = 0;
+    pipMirroredReaction = null;
+    if (pipLongPressTimer !== null) {
+      try {
+        if (win && typeof win.clearTimeout === 'function') win.clearTimeout(pipLongPressTimer);
+      } catch (error) {
+        /* 忽略 */
+      }
+    }
+    pipLongPressTimer = null;
+    pipSuppressClickUntil = 0;
     applyButtonState(false);
   }
 
@@ -1812,6 +2039,10 @@
     pipFrameCache.clear();
     pipLastTickAt = 0;
     pipLastSyncAt = 0;
+    pipPlaySnap = null;
+    pipFocusCount = 0;
+    pipMirroredReaction = null;
+    pipSuppressClickUntil = 0;
 
     try {
       pipDoc.title = PIP_TITLE;
@@ -1884,6 +2115,68 @@
         event.stopPropagation();
         if (!event.repeat) handlePipPetTap();
       });
+      pipEls.stage.addEventListener('contextmenu', function (event) {
+        event.preventDefault();
+      });
+      pipEls.stage.addEventListener('pointerdown', function (event) {
+        if (!isPipOpen() || !pipStage) return;
+        if (event.isPrimary === false) return;
+        if (event.pointerType === 'mouse' && typeof event.button === 'number' && event.button !== 0) {
+          return;
+        }
+        if (pipLongPressTimer !== null) {
+          try {
+            win.clearTimeout(pipLongPressTimer);
+          } catch (error) {
+            /* 忽略 */
+          }
+          pipLongPressTimer = null;
+        }
+        pipHoldStartX = event.clientX;
+        pipHoldStartY = event.clientY;
+        pipHoldMoved = false;
+        pipLongPressTimer = win.setTimeout(function () {
+          pipLongPressTimer = null;
+          if (!isPipOpen() || !pipStage || pipHoldMoved) return;
+          pipSuppressClickUntil = Date.now() + 450;
+          unlockPipAudio();
+          const info = callPerformPetLongPress();
+          if (info && info.line) setPipSpeech(info.line, 2300);
+          syncViewModel(Date.now(), true);
+          renderPipStage();
+        }, 390);
+      });
+      pipEls.stage.addEventListener(
+        'pointermove',
+        function (event) {
+          if (pipLongPressTimer === null) return;
+          if (Math.hypot(event.clientX - pipHoldStartX, event.clientY - pipHoldStartY) > 8) {
+            pipHoldMoved = true;
+            try {
+              win.clearTimeout(pipLongPressTimer);
+            } catch (error) {
+              /* 忽略 */
+            }
+            pipLongPressTimer = null;
+          }
+        },
+        { passive: true }
+      );
+      const cancelPipHold = function () {
+        if (pipLongPressTimer !== null) {
+          try {
+            win.clearTimeout(pipLongPressTimer);
+          } catch (error) {
+            /* 忽略 */
+          }
+          pipLongPressTimer = null;
+        }
+        if (pipHoldMoved) {
+          pipSuppressClickUntil = Math.max(pipSuppressClickUntil, Date.now() + 150);
+        }
+      };
+      pipEls.stage.addEventListener('pointerup', cancelPipHold, { passive: true });
+      pipEls.stage.addEventListener('pointercancel', cancelPipHold, { passive: true });
     }
 
     pipPageHideListener = function () {

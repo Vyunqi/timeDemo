@@ -53,6 +53,39 @@
     'parade2',
   ]);
 
+  /* V2 12 个新姿势（独立于 POSES / EXTRA_POSES，4 物种共 48 帧） */
+  const V2_POSES = Object.freeze([
+    'groom1',
+    'groom2',
+    'wag1',
+    'wag2',
+    'pounce1',
+    'pounce2',
+    'purr1',
+    'purr2',
+    'nuzzle1',
+    'nuzzle2',
+    'dangle1',
+    'dangle2',
+  ]);
+
+  const V2_POSE_LABELS = Object.freeze({
+    groom1: '理毛·抬爪',
+    groom2: '理毛·搓脸',
+    wag1: '欢摆·左晃',
+    wag2: '欢摆·右晃',
+    pounce1: '扑跃·蓄力',
+    pounce2: '扑跃·腾空',
+    purr1: '撸毛·呼噜1',
+    purr2: '撸毛·呼噜2',
+    nuzzle1: '贴贴·左蹭',
+    nuzzle2: '贴贴·右蹭',
+    dangle1: '拎起·晃腿1',
+    dangle2: '拎起·晃腿2',
+  });
+
+  const FRAME_CACHE_LIMIT = 512;
+
   const TREAT_BY_SPECIES = Object.freeze({
     cat: 'driedFish',
     dog: 'boneBiscuit',
@@ -1363,10 +1396,508 @@
   Object.freeze(EXTRA_FRAMES);
   Object.freeze(EXTRA_ANCHORS);
 
+  /* ======================================================================
+     V2 12 POSES × 4 SPECIES = 48 FRAMES (isolated from legacy 60 + extra 44)
+     ====================================================================== */
+  function getV2PoseMetrics(species, pose) {
+    const isPenguin = species === 'penguin';
+    let headY = isPenguin ? 6 : 5;
+    let crownX = 9;
+    let hideNeck = false;
+
+    if (pose === 'groom1') {
+      headY = isPenguin ? 7 : 6;
+    } else if (pose === 'groom2') {
+      headY = isPenguin ? 8 : 6;
+    } else if (pose === 'wag1' || pose === 'wag2') {
+      headY = 6;
+      crownX = pose === 'wag1' ? 8 : 10;
+    } else if (pose === 'pounce1') {
+      headY = 8;
+      if (!isPenguin) hideNeck = true;
+    } else if (pose === 'pounce2') {
+      headY = isPenguin ? 5 : 4;
+    } else if (pose === 'purr1' || pose === 'purr2') {
+      headY = 7;
+    } else if (pose === 'nuzzle1') {
+      headY = isPenguin ? 7 : 6;
+      crownX = 8;
+    } else if (pose === 'nuzzle2') {
+      headY = isPenguin ? 7 : 6;
+      crownX = 10;
+    } else if (pose === 'dangle1' || pose === 'dangle2') {
+      headY = isPenguin ? 5 : 4;
+    }
+
+    const neckY = Math.min(
+      22,
+      isPenguin
+        ? headY + 9
+        : pose === 'purr1' || pose === 'purr2'
+          ? headY + 9
+          : headY + 10
+    );
+    return Object.freeze({
+      headY: headY,
+      neckY: neckY,
+      charmY: Math.min(23, neckY + 1),
+      crownX: crownX,
+      crownY: Math.max(0, headY - 3),
+      mouthX: 12,
+      mouthY: Math.min(23, headY + 7),
+      isSleep: hideNeck,
+    });
+  }
+
+  function drawV2FourLegHead(species, px, rect, hX, headY, hW, hH, opts) {
+    const isCat = species === 'cat';
+    const isDog = species === 'dog';
+    const o = opts || {};
+    const earDroop = o.earDroop || 0;
+    const earTilt = o.earTilt || 0;
+    const eyeMode = o.eyeMode || 'normal';
+    const blushWide = o.blushWide || false;
+    const mouthMode = o.mouthMode || 'normal';
+
+    rect(hX + 1, headY, hW - 2, hH, 'f');
+    rect(hX, headY + 2, hW, hH - 3, 'f');
+    rect(hX + 3, headY + 1, hW - 6, 1, 'l');
+
+    if (isCat) {
+      rect(hX + 1, headY - 2 + earDroop, 3, 2, 'f');
+      px(hX + 2, headY - 3 + earDroop, 'f');
+      px(hX + 2, headY - 1 + earDroop, 'p');
+      rect(hX + hW - 4, headY - 2 + earDroop + earTilt, 3, 2, 'f');
+      px(hX + hW - 3, headY - 3 + earDroop + earTilt, 'f');
+      px(hX + hW - 3, headY - 1 + earDroop + earTilt, 'p');
+      px(hX + 5, headY, 's');
+      px(hX + 7, headY, 's');
+      px(hX + 9, headY, 's');
+      px(hX + 7, headY + 1, 's');
+    } else if (isDog) {
+      rect(hX, headY - 2 + earDroop, 3, 2, 'f');
+      px(hX + 1, headY - 3 + earDroop, 'f');
+      px(hX + 1, headY - 1 + earDroop, 'l');
+      rect(hX + hW - 3, headY - 2 + earDroop + earTilt, 3, 2, 'f');
+      px(hX + hW - 2, headY - 3 + earDroop + earTilt, 'f');
+      px(hX + hW - 2, headY - 1 + earDroop + earTilt, 'l');
+      rect(hX + 1, headY + 6, hW - 2, hH - 6, 'b');
+      rect(hX + 4, headY + 5, hW - 8, 1, 'b');
+      rect(hX + 3, headY + 2, 2, 1, 'b');
+      rect(hX + hW - 5, headY + 2, 2, 1, 'b');
+    } else {
+      rect(hX - 1, headY - 2 + earDroop, 4, 4, 'b');
+      rect(hX, headY - 1 + earDroop, 2, 2, 'f');
+      rect(hX + hW - 3, headY - 2 + earDroop + earTilt, 4, 4, 'b');
+      rect(hX + hW - 2, headY - 1 + earDroop + earTilt, 2, 2, 'f');
+      rect(hX + 1, headY + 5, hW - 2, hH - 5, 'b');
+      rect(hX + 3, headY + 4, hW - 6, 1, 'b');
+      px(hX + 3, headY + 2, 'b');
+      px(hX + hW - 4, headY + 2, 'b');
+    }
+
+    const eyeY = headY + 4;
+    const lx = hX + 3;
+    const rx = hX + hW - 5;
+    if (eyeMode === 'blink') {
+      rect(lx, eyeY + 1, 2, 1, 'e');
+      rect(rx, eyeY + 1, 2, 1, 'e');
+    } else if (eyeMode === 'happy' || eyeMode === 'squish') {
+      px(lx, eyeY + 1, 'e');
+      px(lx + 1, eyeY, 'e');
+      px(lx + 2, eyeY + 1, 'e');
+      px(rx - 1, eyeY + 1, 'e');
+      px(rx, eyeY, 'e');
+      px(rx + 1, eyeY + 1, 'e');
+    } else if (eyeMode === 'peekL') {
+      rect(lx - 1, eyeY, 2, 2, 'e');
+      px(lx - 1, eyeY, 'h');
+      rect(rx - 1, eyeY, 2, 2, 'e');
+      px(rx - 1, eyeY, 'h');
+    } else if (eyeMode === 'peekR') {
+      rect(lx + 1, eyeY, 2, 2, 'e');
+      px(lx + 2, eyeY, 'h');
+      rect(rx + 1, eyeY, 2, 2, 'e');
+      px(rx + 2, eyeY, 'h');
+    } else if (eyeMode === 'wide') {
+      rect(lx, eyeY - 1, 2, 3, 'e');
+      px(lx, eyeY - 1, 'h');
+      rect(rx, eyeY - 1, 2, 3, 'e');
+      px(rx, eyeY - 1, 'h');
+    } else if (eyeMode === 'intense') {
+      rect(lx, eyeY, 2, 2, 'e');
+      px(lx + 1, eyeY, 'h');
+      rect(rx, eyeY, 2, 2, 'e');
+      px(rx + 1, eyeY, 'h');
+    } else {
+      rect(lx, eyeY, 2, 2, 'e');
+      px(lx, eyeY, 'h');
+      rect(rx, eyeY, 2, 2, 'e');
+      px(rx, eyeY, 'h');
+    }
+
+    px(hX + 1, eyeY + 2, 'p');
+    px(hX + 2, eyeY + 2, 'p');
+    px(hX + hW - 3, eyeY + 2, 'p');
+    px(hX + hW - 2, eyeY + 2, 'p');
+    if (blushWide) {
+      px(hX + 3, eyeY + 2, 'p');
+      px(hX + hW - 4, eyeY + 2, 'p');
+    }
+
+    const midX = Math.floor(hX + hW / 2);
+    px(midX, eyeY + 2, 'm');
+    if (isDog) px(midX - 1, eyeY + 2, 'm');
+    if (mouthMode === 'yawn') {
+      rect(midX - 1, eyeY + 3, 2, 2, 'p');
+    } else if (mouthMode === 'surprise') {
+      px(midX, eyeY + 3, 'p');
+    } else if (mouthMode === 'smile') {
+      px(midX - 1, eyeY + 3, 'k');
+      px(midX, eyeY + 4, 'p');
+      px(midX + 1, eyeY + 3, 'k');
+    } else {
+      px(midX - 1, eyeY + 3, 'k');
+      px(midX + 1, eyeY + 3, 'k');
+    }
+  }
+
+  /* 专门绘制 V2 12 姿势（严格对照已验证预览页像素矩阵） */
+  function buildV2FrameGrid(species, pose) {
+    const helpers = makeExtraGridHelpers();
+    const g = helpers.g;
+    const px = helpers.px;
+    const rect = helpers.rect;
+    const m = getV2PoseMetrics(species, pose);
+    const headY = m.headY;
+    const isPenguin = species === 'penguin';
+    const isCat = species === 'cat';
+    const isDog = species === 'dog';
+    const isPanda = species === 'redPanda';
+    const pawCol = isPanda ? 's' : isDog ? 'b' : 'f';
+
+    if (isPenguin) {
+      if (pose === 'dangle1' || pose === 'dangle2') {
+        const is2 = pose === 'dangle2';
+        const topY = 5;
+        rect(8, topY, 8, 1, 'f');
+        rect(7, topY + 1, 10, 12, 'f');
+        rect(9, topY + 1, 6, 1, 'l');
+        rect(8, topY + 3, 8, 9, 'b');
+        rect(5, topY + 3, 2, 3, 'f');
+        px(4, topY + 2, 'f');
+        rect(17, topY + 3, 2, 3, 'f');
+        px(19, topY + 2, 'f');
+        rect(8, topY + 13 + (is2 ? 1 : 0), 3, 2, 'm');
+        rect(13, topY + 13 + (is2 ? 0 : 1), 3, 2, 'm');
+        rect(9, topY + 3, 2, 3, 'e');
+        px(9, topY + 3, 'h');
+        rect(13, topY + 3, 2, 3, 'e');
+        px(13, topY + 3, 'h');
+        px(8, topY + 6, 'p');
+        px(15, topY + 6, 'p');
+        rect(11, topY + 5, 2, 2, 'm');
+        return applyExtraOutline(g);
+      }
+
+      const isSquish = pose === 'purr1' || pose === 'purr2';
+      const isPounce1 = pose === 'pounce1';
+      const isPounce2 = pose === 'pounce2';
+      const isNuzzle = pose === 'nuzzle1' || pose === 'nuzzle2';
+      const isGroom = pose === 'groom1' || pose === 'groom2';
+      const isWag = pose === 'wag1' || pose === 'wag2';
+      const isHappy = isSquish || isNuzzle;
+      const shiftX =
+        pose === 'nuzzle1' || pose === 'wag1' ? -1 : pose === 'nuzzle2' || pose === 'wag2' ? 1 : 0;
+
+      const topY = headY;
+      const bodyH = isPounce1 ? 12 : isSquish ? 12 : 14;
+      const bLeft = (isSquish ? 5 : 6) + shiftX;
+      const bW = isSquish ? 14 : 12;
+
+      rect(bLeft - 2, topY + bodyH - 4, 2, 2, 's');
+      rect(bLeft + 2, topY, bW - 4, 1, 'f');
+      rect(bLeft + 1, topY + 1, bW - 2, 2, 'f');
+      rect(bLeft, topY + 3, bW, bodyH - 4, 'f');
+      rect(bLeft + 1, topY + bodyH - 1, bW - 2, 1, 'f');
+      rect(bLeft + 3, topY + 1, bW - 6, 1, 'l');
+
+      const faceTop = topY + 3;
+      rect(bLeft + 2, faceTop, 3, 2, 'b');
+      rect(bLeft + bW - 5, faceTop, 3, 2, 'b');
+      rect(bLeft + 1, faceTop + 1, bW - 2, bodyH - 5, 'b');
+      rect(bLeft + 2, topY + bodyH - 2, bW - 4, 1, 'b');
+
+      if (pose === 'purr1' || pose === 'purr2') {
+        const dy = pose === 'purr2' ? -1 : 0;
+        rect(bLeft + 1, topY + 8 + dy, 3, 2, 'f');
+        rect(bLeft + bW - 4, topY + 8 - dy, 3, 2, 'f');
+      } else if (isWag) {
+        const leftUp = pose === 'wag1';
+        rect(bLeft - 2, topY + (leftUp ? 4 : 7), 2, 3, 'f');
+        rect(bLeft + bW, topY + (leftUp ? 7 : 4), 2, 3, 'f');
+      } else if (isPounce2) {
+        rect(bLeft - 2, topY + 5, 2, 3, 'f');
+        px(bLeft - 3, topY + 5, 'f');
+        rect(bLeft + bW, topY + 5, 2, 3, 'f');
+        px(bLeft + bW + 2, topY + 5, 'f');
+      } else if (isPounce1) {
+        rect(bLeft - 2, topY + 7, 2, 3, 's');
+        rect(bLeft + bW, topY + 7, 2, 3, 's');
+      } else if (isGroom) {
+        rect(bLeft - 1, topY + 7, 2, 4, 's');
+        rect(bLeft + bW - 3, topY + 8, 3, 2, 'f');
+      } else {
+        rect(bLeft - 1, topY + 7, 2, 4, 's');
+        rect(bLeft + bW - 1, topY + 7, 2, 4, 's');
+      }
+
+      const footY = Math.min(20, topY + bodyH);
+      if (pose === 'wag1') {
+        rect(bLeft + 1, footY, 3, 2, 'm');
+        rect(bLeft + bW - 4, footY - 1, 3, 2, 'o');
+      } else if (pose === 'wag2') {
+        rect(bLeft + 2, footY - 1, 3, 2, 'o');
+        rect(bLeft + bW - 4, footY, 3, 2, 'm');
+      } else {
+        rect(bLeft + 2, footY, 3, 1, 'm');
+        rect(bLeft + bW - 5, footY, 3, 1, 'm');
+      }
+
+      const pEyeY = topY + 4;
+      const pLx = bLeft + 2;
+      const pRx = bLeft + bW - 4;
+      if (pose === 'groom2') {
+        rect(pLx, pEyeY + 1, 2, 1, 'e');
+        rect(pRx, pEyeY + 1, 2, 1, 'e');
+      } else if (isHappy) {
+        px(pLx, pEyeY + 1, 'e');
+        px(pLx + 1, pEyeY, 'e');
+        px(pLx + 2, pEyeY + 1, 'e');
+        px(pRx - 1, pEyeY + 1, 'e');
+        px(pRx, pEyeY, 'e');
+        px(pRx + 1, pEyeY + 1, 'e');
+      } else {
+        rect(pLx, pEyeY, 2, 2, 'e');
+        px(pLx, pEyeY, 'h');
+        rect(pRx, pEyeY, 2, 2, 'e');
+        px(pRx, pEyeY, 'h');
+      }
+
+      px(bLeft + 1, pEyeY + 2, 'p');
+      px(bLeft + 2, pEyeY + 2, 'p');
+      px(bLeft + bW - 3, pEyeY + 2, 'p');
+      px(bLeft + bW - 2, pEyeY + 2, 'p');
+      if (pose === 'purr1' || pose === 'purr2' || isNuzzle) {
+        px(bLeft + 3, pEyeY + 2, 'p');
+        px(bLeft + bW - 4, pEyeY + 2, 'p');
+      }
+
+      const pMid = Math.floor(bLeft + bW / 2);
+      if (pose === 'groom2') {
+        rect(pMid - 1, pEyeY + 3, 2, 1, 'm');
+      } else {
+        rect(pMid - 1, pEyeY + 2, 2, 1, 'm');
+        px(pMid, pEyeY + 3, 'o');
+      }
+      return applyExtraOutline(g);
+    }
+
+    if (pose === 'pounce1') {
+      rect(5, 15, 11, 5, 'f');
+      rect(7, 17, 7, 3, 'b');
+      if (isPanda) {
+        rect(1, 11, 5, 4, 'f');
+        rect(2, 11, 1, 4, 'l');
+      } else if (isDog) {
+        rect(2, 12, 3, 3, 'f');
+        px(3, 13, 'b');
+      } else {
+        px(4, 14, 'f');
+        px(3, 13, 'f');
+        px(2, 11, 'f');
+        px(2, 10, 'b');
+      }
+      rect(6, 19, 3, 2, pawCol);
+      rect(15, 19, 4, 2, pawCol);
+      drawV2FourLegHead(species, px, rect, 6, 8, 14, 10, { eyeMode: 'intense' });
+      return applyExtraOutline(g);
+    }
+
+    if (pose === 'pounce2') {
+      rect(5, 13, 10, 6, 'f');
+      rect(7, 14, 6, 4, 'b');
+      if (isPanda) {
+        rect(1, 13, 5, 4, 'f');
+        rect(2, 13, 1, 4, 'l');
+      } else if (isDog) {
+        rect(2, 13, 3, 3, 'f');
+        px(3, 14, 'b');
+      } else {
+        px(4, 15, 'f');
+        px(3, 14, 'f');
+        px(2, 13, 'b');
+      }
+      rect(4, 18, 3, 2, pawCol);
+      rect(16, 14, 4, 2, pawCol);
+      rect(14, 18, 3, 2, pawCol);
+      drawV2FourLegHead(species, px, rect, 6, 4, 14, 10, {
+        eyeMode: 'happy',
+        mouthMode: 'smile',
+      });
+      return applyExtraOutline(g);
+    }
+
+    if (pose === 'dangle1' || pose === 'dangle2') {
+      const is2 = pose === 'dangle2';
+      if (isPanda) {
+        rect(2, 15, 5, 4, 'f');
+        rect(3, 15, 1, 4, 'l');
+      } else if (isDog) {
+        rect(4, 15, 3, 3, 'f');
+        px(5, 16, 'b');
+      } else {
+        px(6, 17, 'f');
+        px(5, 18, 'f');
+        px(4, 19, 'b');
+      }
+      rect(7, 13, 10, 7, 'f');
+      rect(9, 14, 6, 5, 'b');
+      rect(5, 14 + (is2 ? 1 : 0), 2, 2, pawCol);
+      rect(17, 14 + (is2 ? 0 : 1), 2, 2, pawCol);
+      rect(8, 20 + (is2 ? 1 : 0), 2, 2, pawCol);
+      rect(14, 20 + (is2 ? 0 : 1), 2, 2, pawCol);
+      drawV2FourLegHead(species, px, rect, 5, 4, 14, 10, {
+        earDroop: 1,
+        eyeMode: 'wide',
+        mouthMode: 'surprise',
+      });
+      return applyExtraOutline(g);
+    }
+
+    /* 四足 V2：groom / wag / purr / nuzzle */
+    const isSquish = pose === 'purr1' || pose === 'purr2';
+    const isGroom = pose === 'groom1' || pose === 'groom2';
+    const isWag = pose === 'wag1' || pose === 'wag2';
+    const isNuzzle = pose === 'nuzzle1' || pose === 'nuzzle2';
+    const isHappy = isSquish || isNuzzle;
+
+    let ty = 15 + (isHappy ? -1 : 0);
+    let txOff = 0;
+    if (isWag) {
+      ty = pose === 'wag1' ? 13 : 16;
+      txOff = pose === 'wag1' ? -1 : 1;
+    } else if (pose === 'purr2') {
+      ty = 14;
+    }
+    if (isCat) {
+      px(6, ty + 3, 'f');
+      px(5, ty + 3, 'f');
+      px(4 + txOff, ty + 2, 'f');
+      px(4 + txOff, ty + 1, 'f');
+      px(3 + txOff, ty, 'f');
+      px(4 + txOff, ty, 'b');
+      px(3 + txOff, ty - 1, 'b');
+    } else if (isDog) {
+      rect(3 + txOff, ty, 3, 3, 'f');
+      px(4 + txOff, ty + 1, 'b');
+      px(6, ty + 2, 'f');
+      px(5, ty + 3, 'f');
+      px(3 + txOff, ty, 'l');
+    } else {
+      const pxo = Math.max(0, txOff);
+      rect(1 + pxo, ty + 1, 6, 4, 'f');
+      rect(2 + pxo, ty, 4, 2, 'f');
+      rect(2 + pxo, ty + 1, 1, 4, 'l');
+      rect(4 + pxo, ty + 1, 1, 4, 'l');
+    }
+
+    const hH = isSquish ? 9 : 10;
+    const bodyY = headY + hH;
+    const bH = isSquish ? 5 : 6;
+    const bX = isSquish ? 6 : 7;
+    const bW2 = isSquish ? 12 : 10;
+    rect(bX, bodyY, bW2, bH, 'f');
+    rect(bX + 2, bodyY + 1, bW2 - 4, bH - 2, 'b');
+
+    const footY2 = Math.min(20, bodyY + bH);
+    if (pose === 'purr1' || pose === 'purr2') {
+      const p2 = pose === 'purr2';
+      rect(7, footY2 - (p2 ? 1 : 0), 3, 2, pawCol);
+      rect(14, footY2 - (p2 ? 0 : 1), 3, 2, pawCol);
+      if (isPanda) {
+        rect(4, bodyY + 1, 4, 3, 'f');
+        px(5, bodyY + 2, 'l');
+      }
+    } else if (isNuzzle) {
+      rect(9, bodyY + 1, 2, 2, pawCol);
+      rect(13, bodyY + 1, 2, 2, pawCol);
+      rect(8, footY2, 2, 1, pawCol);
+      rect(14, footY2, 2, 1, pawCol);
+    } else if (isGroom) {
+      rect(8, footY2, 2, 1, pawCol);
+      rect(14, footY2, 2, 1, pawCol);
+      if (isCat) {
+        rect(14, pose === 'groom1' ? bodyY - 2 : bodyY - 3, 2, 3, pawCol);
+        if (pose === 'groom2') px(13, bodyY - 3, 'p');
+      } else if (isDog) {
+        rect(5, pose === 'groom1' ? bodyY - 3 : bodyY - 2, 2, 3, pawCol);
+      } else {
+        rect(8, bodyY - 2, 2, 2, pawCol);
+        rect(14, bodyY - (pose === 'groom2' ? 3 : 2), 2, 2, pawCol);
+      }
+    } else {
+      rect(8, footY2, 2, 1, pawCol);
+      rect(14, footY2, 2, 1, pawCol);
+    }
+
+    const hShift = pose === 'nuzzle1' ? -1 : pose === 'nuzzle2' ? 1 : 0;
+    const hX = (isSquish ? 4 : 5) + hShift;
+    const hW = isSquish ? 16 : 14;
+    let eyeMode = 'normal';
+    if (pose === 'groom2') eyeMode = 'blink';
+    else if (isHappy) eyeMode = 'happy';
+
+    drawV2FourLegHead(species, px, rect, hX, headY, hW, hH, {
+      earDroop: (pose === 'purr1' || pose === 'purr2') && isDog ? 1 : 0,
+      earTilt: isWag || (isDog && isGroom) ? (pose === 'wag2' || pose === 'groom2' ? 1 : 0) : 0,
+      eyeMode: eyeMode,
+      blushWide: pose === 'purr1' || pose === 'purr2' || isNuzzle,
+      mouthMode: isHappy ? 'smile' : 'normal',
+    });
+    return applyExtraOutline(g);
+  }
+
+  const V2_FRAMES = {};
+  const V2_ANCHORS = {};
+  SPECIES_IDS.forEach(function (sp) {
+    const spFrames = {};
+    const spAnchors = {};
+    V2_POSES.forEach(function (pose) {
+      spFrames[pose] = buildV2FrameGrid(sp, pose);
+      spAnchors[pose] = getV2PoseMetrics(sp, pose);
+    });
+    V2_FRAMES[sp] = Object.freeze(spFrames);
+    V2_ANCHORS[sp] = Object.freeze(spAnchors);
+  });
+  Object.freeze(V2_FRAMES);
+  Object.freeze(V2_ANCHORS);
+
+  function hasPoseFrame(species, pose) {
+    const sp = PALETTES[species] ? species : 'cat';
+    if (typeof pose !== 'string' || !pose) return false;
+    return !!(
+      (FRAMES[sp] && FRAMES[sp][pose]) ||
+      (EXTRA_FRAMES[sp] && EXTRA_FRAMES[sp][pose]) ||
+      (V2_FRAMES[sp] && V2_FRAMES[sp][pose])
+    );
+  }
+
   function getPoseFrame(species, pose) {
     const sp = PALETTES[species] ? species : 'cat';
     if (FRAMES[sp] && FRAMES[sp][pose]) return FRAMES[sp][pose];
     if (EXTRA_FRAMES[sp] && EXTRA_FRAMES[sp][pose]) return EXTRA_FRAMES[sp][pose];
+    if (V2_FRAMES[sp] && V2_FRAMES[sp][pose]) return V2_FRAMES[sp][pose];
     return FRAMES[sp].stand;
   }
 
@@ -1374,6 +1905,7 @@
     const sp = PALETTES[species] ? species : 'cat';
     if (ANCHORS[sp] && ANCHORS[sp][pose]) return ANCHORS[sp][pose];
     if (EXTRA_ANCHORS[sp] && EXTRA_ANCHORS[sp][pose]) return EXTRA_ANCHORS[sp][pose];
+    if (V2_ANCHORS[sp] && V2_ANCHORS[sp][pose]) return V2_ANCHORS[sp][pose];
     return ANCHORS[sp].stand;
   }
 
@@ -2153,6 +2685,9 @@
     SPECIES_IDS: SPECIES_IDS,
     POSES: POSES,
     EXTRA_POSES: EXTRA_POSES,
+    V2_POSES: V2_POSES,
+    V2_POSE_LABELS: V2_POSE_LABELS,
+    FRAME_CACHE_LIMIT: FRAME_CACHE_LIMIT,
     WALK_CYCLE: WALK_CYCLE,
     TREAT_BY_SPECIES: TREAT_BY_SPECIES,
     PALETTES: PALETTES,
@@ -2166,10 +2701,15 @@
     ANCHORS: ANCHORS,
     EXTRA_FRAMES: EXTRA_FRAMES,
     EXTRA_ANCHORS: EXTRA_ANCHORS,
+    V2_FRAMES: V2_FRAMES,
+    V2_ANCHORS: V2_ANCHORS,
     MINI_HEADS: MINI_HEADS,
     getPoseMetrics: getPoseMetrics,
+    getV2PoseMetrics: getV2PoseMetrics,
     buildPetFrameGrid: buildPetFrameGrid,
     buildExtraFrameGrid: buildExtraFrameGrid,
+    buildV2FrameGrid: buildV2FrameGrid,
+    hasPoseFrame: hasPoseFrame,
     getPoseFrame: getPoseFrame,
     getPoseAnchor: getPoseAnchor,
     buildMiniPixelSvg: buildMiniPixelSvg,

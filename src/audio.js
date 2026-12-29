@@ -258,6 +258,40 @@
       scheduleSimpleTone(ctx, 'sine', 1567.98, 1567.98, 0.28, 0.42, 0.09, 0.014);
       return true;
     }
+    /* V2 轻柔互动音（峰值 ≤ 0.08，保持 6 键导出不变；未知 variant 仍回退旧 feed） */
+    if (variant === 'purr') {
+      scheduleSimpleTone(ctx, 'triangle', 118, 134, 0, 0.15, 0.055, 0.014);
+      scheduleSimpleTone(ctx, 'sine', 130, 112, 0.16, 0.16, 0.05, 0.014);
+      return true;
+    }
+    if (variant === 'nuzzle') {
+      scheduleSimpleTone(ctx, 'sine', 659.25, 783.99, 0, 0.13, 0.065, 0.014);
+      scheduleSimpleTone(ctx, 'sine', 1046.5, 1046.5, 0.11, 0.18, 0.06, 0.014);
+      return true;
+    }
+    if (variant === 'lift') {
+      scheduleSimpleTone(ctx, 'triangle', 240, 390, 0, 0.1, 0.055, 0.014);
+      return true;
+    }
+    if (variant === 'drop') {
+      scheduleSimpleTone(ctx, 'sine', 300, 165, 0, 0.1, 0.06, 0.014);
+      return true;
+    }
+    if (variant === 'toyBounce') {
+      scheduleSimpleTone(ctx, 'triangle', 320, 195, 0, 0.075, 0.05, 0.012);
+      return true;
+    }
+    if (variant === 'gift') {
+      scheduleSimpleTone(ctx, 'sine', 783.99, 783.99, 0, 0.12, 0.06, 0.014);
+      scheduleSimpleTone(ctx, 'sine', 987.77, 987.77, 0.08, 0.12, 0.06, 0.014);
+      scheduleSimpleTone(ctx, 'sine', 1174.66, 1174.66, 0.16, 0.18, 0.065, 0.014);
+      return true;
+    }
+    if (variant === 'welcome') {
+      scheduleSimpleTone(ctx, 'sine', 523.25, 659.25, 0, 0.14, 0.06, 0.014);
+      scheduleSimpleTone(ctx, 'sine', 783.99, 1046.5, 0.12, 0.2, 0.065, 0.014);
+      return true;
+    }
     if (variant !== 'feed') {
       return scheduleTreatBase(ctx, null);
     }

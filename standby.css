@@ -1,0 +1,711 @@
+/* ==========================================================================
+   timeDemo · 手机网页版防息屏桌面摆件模式（StandBy / Desk Clock Mode）
+   追加于 pet-play.css 之后：
+   1. 顶栏 #standby-open-btn（38×38 视觉 + 44×44 热区）与 <=380px 商店文字收紧
+   2. 摆件全屏沉浸层（fixed + 100dvh + env(safe-area-inset-*)）
+   3. 横屏双栏（>=560px）/ 竖屏三段自适应
+   4. 暖暗护眼夜间版 + 原版奶油三态浅色版
+   5. 自动隐藏控条、内联跳过确认、reduced-motion 静态降级
+   严禁使用纯黑色值；不重涂既有三态主题 Token。
+   ========================================================================== */
+
+/* ---------- 1. 顶栏摆件入口按钮 ---------- */
+
+#standby-open-btn {
+  position: relative;
+  transition: background-color 180ms ease, color 180ms ease, border-color 300ms ease,
+    box-shadow 180ms ease, transform 140ms ease;
+}
+
+#standby-open-btn::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+}
+
+#standby-open-btn svg {
+  display: block;
+}
+
+#standby-open-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+@media (hover: hover) {
+  #standby-open-btn.is-active:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  #standby-open-btn:hover {
+    border-color: var(--ring-track);
+  }
+}
+
+#standby-open-btn:active {
+  transform: scale(0.94);
+}
+
+/* <=380px 极窄屏：复用 shop.css 的 359 规则，让 375px 也释放 39px 顶栏呼吸感 */
+@media (max-width: 380px) {
+  .shop-hud-sep,
+  .shop-hud-label {
+    display: none;
+  }
+
+  .shop-hud-btn {
+    padding: 0 8px;
+    gap: 4px;
+  }
+}
+
+/* ---------- 2. 设置弹层「桌面摆件模式」分组 ---------- */
+
+.standby-settings-group .standby-theme-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.standby-settings-group .standby-theme-seg .text-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.standby-settings-group .setting-hint {
+  margin-top: 2px;
+}
+
+.standby-settings-group[hidden] {
+  display: none !important;
+}
+
+/* ---------- 3. 摆件沉浸层与主题 Token ---------- */
+
+body.standby-open {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.standby-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+  display: block;
+  box-sizing: border-box;
+  color: var(--sb-text);
+  background-color: var(--sb-bg);
+  background-image: radial-gradient(circle at 32% 28%, var(--sb-glow) 0%, transparent 64%);
+  transition: background-color 320ms ease, color 320ms ease;
+  padding: max(16px, env(safe-area-inset-top, 0px)) max(18px, env(safe-area-inset-right, 0px))
+    max(16px, env(safe-area-inset-bottom, 0px)) max(18px, env(safe-area-inset-left, 0px));
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+  -webkit-font-smoothing: antialiased;
+  --sb-dock-bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+}
+
+.standby-overlay[hidden] {
+  display: none !important;
+}
+
+.standby-overlay *,
+.standby-overlay *::before,
+.standby-overlay *::after {
+  box-sizing: border-box;
+}
+
+.standby-overlay:focus {
+  outline: none;
+}
+
+.standby-overlay button {
+  font: inherit;
+  color: inherit;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.standby-overlay button:focus-visible {
+  outline: 2px solid var(--sb-accent);
+  outline-offset: 2px;
+}
+
+/* 暖暗护眼夜间版三态 Token（严禁纯黑） */
+.standby-overlay[data-standby-theme="night"][data-mode="focus"] {
+  --sb-bg: #1B1614;
+  --sb-glow: rgba(232, 118, 95, 0.14);
+  --sb-surface: #241D1A;
+  --sb-dock-bg: rgba(38, 30, 26, 0.86);
+  --sb-border: rgba(244, 234, 224, 0.10);
+  --sb-text: #F4EAE0;
+  --sb-text-muted: #B8A699;
+  --sb-accent: #EA7A63;
+  --sb-accent-soft: rgba(234, 122, 99, 0.16);
+  --sb-accent-ink: #1E1411;
+  --sb-track: rgba(244, 234, 224, 0.12);
+  --sb-ok: #7BD4A7;
+  --sb-warn-bg: rgba(246, 196, 83, 0.11);
+  --sb-warn-ink: #E8C785;
+}
+
+.standby-overlay[data-standby-theme="night"][data-mode="shortBreak"] {
+  --sb-bg: #151B18;
+  --sb-glow: rgba(92, 196, 154, 0.13);
+  --sb-surface: #1C2521;
+  --sb-dock-bg: rgba(28, 38, 33, 0.86);
+  --sb-border: rgba(226, 244, 236, 0.10);
+  --sb-text: #EAF5EF;
+  --sb-text-muted: #9AB6A9;
+  --sb-accent: #5EC49A;
+  --sb-accent-soft: rgba(94, 196, 154, 0.16);
+  --sb-accent-ink: #101E18;
+  --sb-track: rgba(234, 245, 239, 0.12);
+  --sb-ok: #7BD4A7;
+  --sb-warn-bg: rgba(246, 196, 83, 0.11);
+  --sb-warn-ink: #E6CB8E;
+}
+
+.standby-overlay[data-standby-theme="night"][data-mode="longBreak"] {
+  --sb-bg: #151920;
+  --sb-glow: rgba(125, 174, 232, 0.13);
+  --sb-surface: #1C222B;
+  --sb-dock-bg: rgba(28, 35, 45, 0.86);
+  --sb-border: rgba(224, 236, 250, 0.10);
+  --sb-text: #E9F0FA;
+  --sb-text-muted: #9DB0C7;
+  --sb-accent: #7BAEE8;
+  --sb-accent-soft: rgba(123, 174, 232, 0.16);
+  --sb-accent-ink: #101722;
+  --sb-track: rgba(233, 240, 250, 0.12);
+  --sb-ok: #7BD4A7;
+  --sb-warn-bg: rgba(246, 196, 83, 0.11);
+  --sb-warn-ink: #E5CA90;
+}
+
+/* 原版奶油浅色版：直接继承 styles.css 既有三态变量，不重涂 */
+.standby-overlay[data-standby-theme="cream"] {
+  --sb-bg: var(--bg-page);
+  --sb-glow: var(--bg-glow);
+  --sb-surface: var(--bg-card);
+  --sb-dock-bg: rgba(255, 255, 255, 0.88);
+  --sb-border: var(--border-subtle);
+  --sb-text: var(--text-primary);
+  --sb-text-muted: var(--text-secondary);
+  --sb-accent: var(--accent);
+  --sb-accent-soft: var(--accent-soft);
+  --sb-accent-ink: #FFFFFF;
+  --sb-track: var(--ring-track);
+  --sb-ok: #2A8C6A;
+  --sb-warn-bg: rgba(217, 132, 59, 0.11);
+  --sb-warn-ink: #8E521C;
+}
+
+/* ---------- 4. 防烧屏漂移内容层 + 竖屏三段构图 ---------- */
+
+.standby-drift-layer {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: center;
+  align-items: center;
+  justify-items: center;
+  gap: clamp(20px, 4dvh, 34px);
+  padding-bottom: 54px;
+  transition: transform 850ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.sb-clock-col {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.sb-pet-col {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* 阶段徽章 */
+.sb-phase-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--sb-accent-soft);
+  color: var(--sb-accent);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.5;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sb-phase-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sb-accent);
+  flex: none;
+}
+
+.standby-overlay[data-status="running"] .sb-phase-dot {
+  animation: sbPulse 2.4s ease-in-out infinite;
+}
+
+@keyframes sbPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.84);
+  }
+}
+
+/* 超大等宽倒计时 */
+.sb-digits {
+  font-family: 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', ui-monospace, 'Consolas', monospace;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 0.94;
+  color: var(--sb-text);
+  margin: 2px 0;
+  font-size: clamp(58px, 19vw, 88px);
+  white-space: nowrap;
+}
+
+/* 极轻线性进度条 */
+.sb-progress-track {
+  width: 100%;
+  max-width: 268px;
+  height: 3.5px;
+  border-radius: 99px;
+  background: var(--sb-track);
+  overflow: hidden;
+}
+
+.sb-progress-fill {
+  height: 100%;
+  width: 2%;
+  border-radius: 99px;
+  background: var(--sb-accent);
+  transition: width 300ms ease, background-color 300ms ease;
+}
+
+/* 完成态温柔文案 */
+.sb-completion-copy {
+  max-width: 320px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--sb-accent-soft);
+  color: var(--sb-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.sb-completion-copy[hidden] {
+  display: none !important;
+}
+
+/* 常亮状态微徽章 */
+.sb-wake-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--sb-text-muted);
+  max-width: 320px;
+  line-height: 1.4;
+  text-align: center;
+  flex-wrap: wrap;
+}
+
+.sb-wake-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sb-ok);
+  flex: none;
+}
+
+.sb-wake-row.is-degraded {
+  background: var(--sb-warn-bg);
+  color: var(--sb-warn-ink);
+  padding: 5px 10px;
+  border-radius: 10px;
+  font-size: 11px;
+  cursor: default;
+}
+
+.sb-wake-row.is-degraded .sb-wake-dot {
+  background: var(--sb-warn-ink);
+}
+
+.sb-retry-link {
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  padding: 0 2px;
+  font-weight: 600;
+  font-size: 11px;
+  flex: none;
+  cursor: pointer;
+  position: relative;
+}
+
+.sb-retry-link::after {
+  content: '';
+  position: absolute;
+  inset: -8px -6px;
+}
+
+.sb-retry-link[hidden] {
+  display: none !important;
+}
+
+/* ---------- 5. 像素宠物宽幅书桌舞台 ---------- */
+
+.sb-pet-frame {
+  position: relative;
+  width: min(100%, 328px);
+  border-radius: 18px;
+  background: var(--sb-surface);
+  border: 1px solid var(--sb-border);
+  padding: 8px;
+  box-shadow: 0 10px 26px -14px rgba(18, 12, 8, 0.35);
+  transition: background-color 320ms ease, border-color 320ms ease;
+}
+
+.sb-pet-hit {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 12px;
+  overflow: hidden;
+  background: transparent;
+  cursor: pointer;
+  aspect-ratio: 120 / 36;
+}
+
+.sb-pet-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.sb-pet-caption {
+  min-height: 20px;
+  font-size: 11.5px;
+  color: var(--sb-text-muted);
+  text-align: center;
+  transition: opacity 220ms ease;
+}
+
+.sb-pet-speech {
+  position: absolute;
+  top: -12px;
+  left: 50%;
+  transform: translate(-50%, 0);
+  z-index: 6;
+  max-width: calc(100% - 12px);
+  background: var(--sb-surface);
+  color: var(--sb-text);
+  border: 1px solid var(--sb-border);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 6px 16px rgba(18, 12, 8, 0.22);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.sb-pet-speech.is-visible {
+  opacity: 1;
+  transform: translate(-50%, -4px);
+}
+
+/* ---------- 6. 底部自动隐藏极简悬浮控条 ---------- */
+
+.sb-dock {
+  position: absolute;
+  z-index: 15;
+  left: 50%;
+  bottom: var(--sb-dock-bottom);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: var(--sb-dock-bg);
+  border: 1px solid var(--sb-border);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 12px 30px -10px rgba(16, 10, 8, 0.42);
+  transition: opacity 280ms ease, transform 280ms ease;
+  max-width: calc(100% - 28px);
+}
+
+.sb-dock.is-hidden {
+  opacity: 0;
+  transform: translate(-50%, 10px);
+  pointer-events: none;
+}
+
+.sb-dock-btn {
+  position: relative;
+  height: 36px;
+  min-width: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--sb-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms ease, transform 120ms ease, opacity 150ms ease;
+}
+
+.sb-dock-btn::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+.sb-dock-btn:active {
+  transform: scale(0.95);
+}
+
+.sb-dock-btn.is-primary {
+  background: var(--sb-accent);
+  color: var(--sb-accent-ink);
+  padding: 0 16px;
+}
+
+.sb-dock-btn.is-subtle {
+  background: var(--sb-accent-soft);
+  color: var(--sb-text);
+}
+
+.sb-dock-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--sb-border);
+  margin: 0 2px;
+  flex: none;
+}
+
+.sb-inline-prompt {
+  font-size: 12px;
+  color: var(--sb-text-muted);
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+/* 隐藏控条后的极低存在感提示 */
+.sb-tap-hint {
+  position: absolute;
+  z-index: 10;
+  bottom: var(--sb-dock-bottom);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10.5px;
+  color: var(--sb-text-muted);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 320ms ease;
+  white-space: nowrap;
+}
+
+.sb-tap-hint.is-visible {
+  opacity: 0.42;
+}
+
+/* ---------- 7. 手机矮屏与极窄屏自适应 ---------- */
+
+@media (max-width: 639px) and (max-height: 700px) {
+  .standby-drift-layer {
+    gap: 16px;
+    padding-bottom: 46px;
+  }
+
+  .sb-clock-col {
+    gap: 9px;
+  }
+
+  .sb-pet-col {
+    gap: 6px;
+  }
+
+  .sb-pet-frame {
+    padding: 6px;
+    border-radius: 14px;
+  }
+
+  .sb-pet-caption {
+    font-size: 11px;
+    min-height: 16px;
+  }
+
+  .sb-digits {
+    margin: 1px 0;
+  }
+}
+
+@media (max-width: 359px) {
+  .sb-phase-pill {
+    font-size: 12px;
+    padding: 4px 10px;
+  }
+
+  .sb-wake-row {
+    font-size: 11px;
+  }
+}
+
+/* ---------- 8. 横屏黄金双栏构图（>=560px 宽） ---------- */
+
+@media (orientation: landscape) and (min-width: 560px) {
+  .standby-overlay {
+    padding: max(12px, env(safe-area-inset-top, 0px)) max(18px, env(safe-area-inset-right, 0px))
+      max(12px, env(safe-area-inset-bottom, 0px)) max(18px, env(safe-area-inset-left, 0px));
+    --sb-dock-bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+  }
+
+  .standby-drift-layer {
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+    grid-template-rows: minmax(0, 1fr);
+    align-content: center;
+    gap: clamp(18px, 3.5vw, 44px);
+    padding: 0 6px 54px;
+    max-width: 980px;
+    margin: 0 auto;
+  }
+
+  .sb-clock-col {
+    align-items: flex-start;
+    text-align: left;
+    gap: clamp(10px, 2.4dvh, 16px);
+    padding-left: 6px;
+  }
+
+  .sb-pet-col {
+    gap: 8px;
+  }
+
+  .sb-pet-frame {
+    width: min(100%, 336px);
+  }
+
+  .sb-pet-hit {
+    aspect-ratio: 96 / 36;
+  }
+
+  .sb-digits {
+    font-size: clamp(52px, min(14vw, 25dvh), 96px);
+  }
+
+  .sb-wake-row {
+    justify-content: flex-start;
+    text-align: left;
+  }
+}
+
+@media (orientation: landscape) and (min-width: 1024px) {
+  .sb-digits {
+    font-size: clamp(52px, min(14vw, 25dvh), 116px);
+  }
+}
+
+/* ---------- 9. 动效降级：prefers-reduced-motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .standby-overlay,
+  .standby-drift-layer,
+  .sb-progress-fill,
+  .sb-pet-frame,
+  .sb-pet-caption,
+  .sb-pet-speech,
+  .sb-dock,
+  .sb-dock-btn,
+  .sb-tap-hint,
+  #standby-open-btn {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+
+  .standby-drift-layer {
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .standby-overlay[data-status="running"] .sb-phase-dot {
+    animation: none !important;
+  }
+
+  .sb-dock-btn:active,
+  #standby-open-btn:active {
+    transform: none !important;
+  }
+}

@@ -1513,6 +1513,21 @@
         return bridge.getTimerSnapshot ? bridge.getTimerSnapshot() : null;
       };
 
+      bridge.skip = function () {
+        try {
+          if (openModal) {
+            return bridge.getTimerSnapshot ? bridge.getTimerSnapshot() : null;
+          }
+          state = Core.skipPhase(state);
+          clearActiveSession();
+          persist();
+          render();
+        } catch (error) {
+          /* 忽略 */
+        }
+        return bridge.getTimerSnapshot ? bridge.getTimerSnapshot() : null;
+      };
+
       bridge.focusMainWindow = function () {
         try {
           if (typeof window !== 'undefined' && typeof window.focus === 'function') {

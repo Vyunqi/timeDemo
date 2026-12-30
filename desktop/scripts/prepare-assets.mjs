@@ -32,6 +32,7 @@ const ROOT_WEB_FILES = [
   'shop.css',
   'desktop-pet.css',
   'pet-play.css',
+  'standby.css',
   'manifest.webmanifest',
   'sw.js',
 ];

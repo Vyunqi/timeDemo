@@ -576,7 +576,7 @@ test('desktop-pet: index.html 入口按钮静态隐藏、无 defs/id、脚本与
   assert.ok(css.includes('@media (max-width: 639px)'));
 
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.match(sw, /const CACHE_NAME = 'timedemo-shell-v6';/);
+  assert.match(sw, /const CACHE_NAME = 'timedemo-shell-v7';/);
   assert.ok(sw.includes("'./desktop-pet.css'"));
   assert.ok(sw.includes("'./src/desktop-pet.js'"));
 });

@@ -290,7 +290,7 @@ function pixelHex(decoded, x, y) {
 
 test('sw.js 全相对路径预缓存、版本化缓存、离线回退与通知点击唤醒', () => {
   const source = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.match(source, /const CACHE_NAME = 'timedemo-shell-v6';/);
+  assert.match(source, /const CACHE_NAME = 'timedemo-shell-v7';/);
   assert.match(source, /notificationclick/);
   assert.match(source, /clients\.claim\(\)/);
   assert.match(source, /timedemo-shell-/);
@@ -310,6 +310,7 @@ test('sw.js 全相对路径预缓存、版本化缓存、离线回退与通知�
     './shop.css',
     './desktop-pet.css',
     './pet-play.css',
+    './standby.css',
     './manifest.webmanifest',
     './icons/icon-192.png',
     './icons/icon-512.png',
@@ -333,6 +334,7 @@ test('sw.js 全相对路径预缓存、版本化缓存、离线回退与通知�
     './src/shop-view.js',
     './src/pwa.js',
     './src/desktop-pet.js',
+    './src/standby-mode.js',
   ];
   required.forEach((url) => assert.ok(urls.includes(url), `预缓存缺少 ${url}`));
   // 预缓存条目必须真实存在（'./' 对应 index.html）
@@ -360,7 +362,7 @@ test('index.html 与 serve.mjs：iOS 主屏 meta、脚本顺序、动态 manifes
   assert.ok(sessionScript > 0 && sessionScript < appScript);
   assert.ok(pwaScript > appScript);
   const scripts = html.match(/<script\b[^>]*src="\.\/src\/[^"]+"[^>]*><\/script>/g) || [];
-  assert.equal(scripts.length, 18, '应为既有 11 个脚本 + session-storage + pwa + 商店 3 脚本 + desktop-pet + pet-play');
+  assert.equal(scripts.length, 19, '应为既有 11 个脚本 + session-storage + pwa + 商店 3 脚本 + desktop-pet + pet-play + standby-mode');
   scripts.forEach((tag) => {
     assert.ok(tag.includes('defer'), `脚本必须 defer：${tag}`);
     assert.ok(!tag.includes('type="module"'), `严禁 ES Module：${tag}`);
@@ -1035,7 +1037,7 @@ test('desktop-download: 独立 timeDemo.desktopDownload.v1 存取、坏 JSON 与
   assert.equal(Pwa.saveDesktopDownloadDismiss({}, 1), false);
 });
 
-test('desktop-download: index.html/pwa.css/sw.js/README 的 DOM 契约、18 脚本基线与原生壳隐藏结构', () => {
+test('desktop-download: index.html/pwa.css/sw.js/README 的 DOM 契约、19 脚本基线与原生壳隐藏结构', () => {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   const css = fs.readFileSync(path.join(ROOT, 'pwa.css'), 'utf8');
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
@@ -1100,9 +1102,9 @@ test('desktop-download: index.html/pwa.css/sw.js/README 的 DOM 契约、18 脚�
   assert.ok(allButtons.length > 0);
   allButtons.forEach((tag) => assert.ok(/\btype="/.test(tag), `存在未声明 type 的按钮：${tag}`));
 
-  // 18 个 defer 经典脚本基线保持不变
+  // 19 个 defer 经典脚本基线保持不变
   const scripts = html.match(/<script\b[^>]*src="\.\/src\/[^"]+"[^>]*><\/script>/g) || [];
-  assert.equal(scripts.length, 18, '新增桌面版下载入口不得改变 18 脚本基线');
+  assert.equal(scripts.length, 19, '新增桌面版下载入口不得改变 19 脚本基线');
   scripts.forEach((tag) => {
     assert.ok(tag.includes('defer'));
     assert.ok(!tag.includes('type="module"'));
@@ -1125,7 +1127,7 @@ test('desktop-download: index.html/pwa.css/sw.js/README 的 DOM 契约、18 脚�
   assert.ok(!/#[0-9a-fA-F]{6}(?![0-9a-fA-F])/.test(newCss.replace('#FFFFFF', '')), '新增样式不得引入新色板（仅允许既有 hover 白字）');
 
   // 缓存版本与桌面壳文档同步
-  assert.match(sw, /const CACHE_NAME = 'timedemo-shell-v6';/);
+  assert.match(sw, /const CACHE_NAME = 'timedemo-shell-v7';/);
   assert.ok(readme.includes('.github/workflows/release-desktop.yml'));
   assert.ok(readme.includes('timeDemo-<tag>-windows-x64-portable.exe'));
   assert.ok(readme.includes('timeDemo-<tag>-windows-x64-setup.exe'));

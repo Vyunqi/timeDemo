@@ -1137,8 +1137,9 @@ test('desktop-download: index.html/pwa.css/sw.js/README 的 DOM 契约、18 脚�
 test('release workflow: .github/workflows/release-desktop.yml 静态结构与关键契约', () => {
   const workflowPath = path.join(ROOT, '.github', 'workflows', 'release-desktop.yml');
   assert.ok(fs.existsSync(workflowPath), '缺少 .github/workflows/release-desktop.yml');
-  const text = fs.readFileSync(workflowPath, 'utf8');
-  const lines = text.split(/\r?\n/);
+  // 统一行尾：Windows checkout（core.autocrlf=true）会得到 CRLF，静态正则需同时兼容 LF/CRLF。
+  const text = fs.readFileSync(workflowPath, 'utf8').replace(/\r\n/g, '\n');
+  const lines = text.split('\n');
 
   // 基本 YAML 安全性：无 tab 字符，无缺失缩进；不支持空文件
   assert.ok(text.length > 1000);

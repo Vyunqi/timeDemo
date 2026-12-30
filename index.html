@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="./shop.css" />
   <link rel="stylesheet" href="./desktop-pet.css" />
   <link rel="stylesheet" href="./pet-play.css" />
+  <link rel="stylesheet" href="./standby.css" />
   <script defer src="./src/timer-core.js"></script>
   <script defer src="./src/storage.js"></script>
   <script defer src="./src/audio.js"></script>
@@ -38,6 +39,7 @@
   <script defer src="./src/shop-view.js"></script>
   <script defer src="./src/pwa.js"></script>
   <script defer src="./src/desktop-pet.js"></script>
+  <script defer src="./src/standby-mode.js"></script>
 </head>
 <body data-testid="app-root" data-mode="focus" data-status="idle">
   <div class="app-shell">
@@ -76,6 +78,13 @@
             <rect x="3.2" y="6" width="17.6" height="14" rx="3" stroke="currentColor" stroke-width="1.7" />
             <rect x="12.2" y="12" width="5.8" height="5" rx="1.4" fill="currentColor" />
             <path d="M7 11.4c.9-1 2.3-1 3.2 0M7 14.4h3.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
+        </button>
+        <button type="button" class="icon-btn standby-entry-btn" id="standby-open-btn" data-testid="standby-open-btn" aria-label="打开桌面摆件模式（防息屏常亮）" title="桌面摆件模式（防息屏常亮）" aria-pressed="false" hidden>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+            <rect x="3.5" y="5" width="17" height="12" rx="2.6" stroke="currentColor" stroke-width="1.7" />
+            <path d="M8.5 20h7M12 17v3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+            <path d="M12 8.4v2.8l2 1.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </button>
         <button type="button" class="icon-btn" id="sound-toggle-btn" data-testid="sound-toggle-btn" aria-label="关闭提示音（M）" title="关闭提示音（M）" aria-pressed="false">
@@ -333,6 +342,31 @@
           </div>
         </fieldset>
 
+        <fieldset class="form-group standby-settings-group" id="standby-settings-group" data-testid="standby-settings-group" hidden>
+          <legend class="group-title">桌面摆件模式</legend>
+          <div class="setting-list">
+            <div class="setting-row">
+              <div class="setting-info">
+                <span class="setting-label">防息屏桌面摆件</span>
+                <p class="setting-hint">将手机横置或竖立在桌边，保持屏幕常亮并陪伴专注；旧版 Safari 或低电量时自动降级展示。</p>
+              </div>
+              <div class="setting-controls">
+                <button type="button" class="text-btn pwa-settings-action-btn" id="standby-settings-open-btn" data-testid="standby-settings-open-btn">打开摆件模式</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <span class="setting-label">默认外观</span>
+                <p class="setting-hint">进入摆件时的默认主题，摆件内随时可一键切换</p>
+              </div>
+              <div class="setting-controls standby-theme-seg" role="group" aria-label="摆件默认外观">
+                <button type="button" class="text-btn is-active" id="standby-setting-theme-night" data-testid="standby-setting-theme-night" data-standby-theme-choice="night" aria-pressed="true">暖暗夜间</button>
+                <button type="button" class="text-btn" id="standby-setting-theme-cream" data-testid="standby-setting-theme-cream" data-standby-theme-choice="cream" aria-pressed="false">原版奶油</button>
+              </div>
+            </div>
+          </div>
+        </fieldset>
+
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost btn-quiet" id="settings-reset-default" data-testid="settings-reset-default">恢复默认</button>
           <div class="modal-actions-right">
@@ -451,5 +485,51 @@
 
   <div class="toast" id="toast" data-testid="toast" role="status" aria-live="polite"></div>
   <div class="sr-only" id="sr-announcer" data-testid="sr-announcer" aria-live="polite"></div>
+
+  <div
+    class="standby-overlay"
+    id="standby-overlay"
+    data-testid="standby-overlay"
+    data-standby-theme="night"
+    data-mode="focus"
+    data-status="idle"
+    data-reduced-motion="false"
+    role="dialog"
+    aria-modal="true"
+    aria-label="桌面摆件模式"
+    tabindex="-1"
+    hidden
+  >
+    <div class="standby-drift-layer" id="standby-drift-layer">
+      <section class="sb-clock-col" aria-label="计时信息">
+        <div class="sb-phase-pill" id="standby-phase-pill">
+          <span class="sb-phase-dot" aria-hidden="true"></span>
+          <span id="standby-phase-text" data-testid="standby-phase-text">准备专注 · 第 1 个番茄</span>
+        </div>
+        <div class="sb-digits" id="standby-digits" data-testid="standby-digits" role="timer" aria-live="off">25:00</div>
+        <div class="sb-progress-track" aria-hidden="true">
+          <div class="sb-progress-fill" id="standby-progress-fill" data-testid="standby-progress-fill"></div>
+        </div>
+        <div class="sb-completion-copy" id="standby-completion-copy" data-testid="standby-completion-copy" hidden></div>
+        <div class="sb-wake-row" id="standby-wake-row" data-testid="standby-wake-row">
+          <span class="sb-wake-dot" aria-hidden="true"></span>
+          <span id="standby-wake-text" data-testid="standby-wake-text">正在开启防息屏…</span>
+          <button type="button" class="sb-retry-link" id="standby-wake-retry" data-testid="standby-wake-retry" hidden>重试</button>
+        </div>
+        <div class="sr-only" id="standby-announcer" data-testid="standby-announcer" aria-live="polite" aria-atomic="true"></div>
+      </section>
+      <section class="sb-pet-col" aria-label="像素宠物舞台">
+        <div class="sb-pet-frame">
+          <div class="sb-pet-speech" id="standby-pet-speech" data-testid="standby-pet-speech" aria-live="polite"></div>
+          <button type="button" class="sb-pet-hit" id="standby-pet-hit" data-testid="standby-pet-hit" aria-label="轻触小宠摸头互动">
+            <canvas class="sb-pet-canvas" id="standby-pet-canvas" data-testid="standby-pet-canvas" aria-hidden="true"></canvas>
+          </button>
+        </div>
+        <div class="sb-pet-caption" id="standby-pet-caption" data-testid="standby-pet-caption">安静陪读中 · 轻点小宠可摸头</div>
+      </section>
+    </div>
+    <div class="sb-dock" id="standby-dock" data-testid="standby-dock" role="toolbar" aria-label="摆件控制条"></div>
+    <div class="sb-tap-hint" id="standby-tap-hint" data-testid="standby-tap-hint">轻触屏幕呼出控制条</div>
+  </div>
 </body>
 </html>

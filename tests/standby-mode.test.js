@@ -1195,9 +1195,9 @@ test('standby: index.html 入口、设置分组、摆件层与脚本/样式加�
   });
 });
 
-test('standby: sw.js v7 预缓存、prepare-assets 白名单与 app.js bridge.skip 契约', () => {
+test('standby: sw.js v8 预缓存、prepare-assets 白名单与 app.js bridge.skip 契约', () => {
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.match(sw, /const CACHE_NAME = 'timedemo-shell-v7';/);
+  assert.match(sw, /const CACHE_NAME = 'timedemo-shell-v8';/);
   assert.ok(sw.includes("'./standby.css'"));
   assert.ok(sw.includes("'./src/standby-mode.js'"));
   const listMatch = sw.match(/const PRECACHE_URLS = \[([\s\S]*?)\];/);

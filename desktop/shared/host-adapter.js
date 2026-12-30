@@ -134,6 +134,54 @@
     return null;
   }
 
+  /* 读取主窗已持久化的背景解锁集合与天气氛围（主窗 localStorage 为唯一权威；桌宠页/托盘只读展示） */
+  function readBackgroundUnlockState() {
+    try {
+      const shopView = window.PomodoroShopView;
+      if (shopView && typeof shopView.getView === 'function') {
+        const view = shopView.getView();
+        if (view && typeof view === 'object') {
+          const ids = Array.isArray(view.unlockedIds)
+            ? view.unlockedIds
+            : Array.isArray(view.unlockedBackgrounds)
+              ? view.unlockedBackgrounds
+              : [];
+          return {
+            unlockedIds: ids.filter(function (id) {
+              return typeof id === 'string' && id;
+            }),
+            weatherMode: typeof view.weatherMode === 'string' ? view.weatherMode : 'auto',
+          };
+        }
+      }
+    } catch (error) {
+      /* 忽略，回退直接读存储 */
+    }
+    try {
+      const raw = window.localStorage && window.localStorage.getItem('timeDemo.backgrounds.v1');
+      if (typeof raw === 'string' && raw.trim() !== '') {
+        const parsed = JSON.parse(raw);
+        const list = Array.isArray(parsed.unlockedIds)
+          ? parsed.unlockedIds
+          : Array.isArray(parsed.unlockedBackgrounds)
+            ? parsed.unlockedBackgrounds
+            : [];
+        const ids = [];
+        for (let i = 0; i < list.length; i += 1) {
+          if (typeof list[i] === 'string' && list[i] && ids.indexOf(list[i]) === -1) ids.push(list[i]);
+        }
+        const modes = ['auto', 'clear', 'cloudy', 'rain', 'snow'];
+        return {
+          unlockedIds: ids,
+          weatherMode: modes.indexOf(parsed.weatherMode) !== -1 ? parsed.weatherMode : 'auto',
+        };
+      }
+    } catch (error) {
+      /* 忽略 */
+    }
+    return { unlockedIds: [], weatherMode: 'auto' };
+  }
+
   function isOverlayOpen(id) {
     try {
       const el = document.getElementById(id);
@@ -215,6 +263,7 @@
     const pet = getPetSnapshot();
     const species = pet && pet.species ? pet.species : 'cat';
     const bond = getBondSnapshot(species);
+    const backgrounds = readBackgroundUnlockState();
     const ui = computeUi();
     let completion = null;
     if (timer.status === 'completed') {
@@ -235,25 +284,30 @@
       timer: timer,
       pet: pet,
       bond: bond,
+      backgrounds: backgrounds,
       ui: ui,
       completion: completion,
     };
   }
 
-  function updateMenuState(snapshot) {
-    if (!invoke) return;
+  function updateMenuState(snapshot, options) {
+    if (!invoke) return Promise.resolve(false);
     try {
       const derived = C.derivePetUi(snapshot);
       let backgrounds = [];
+      const bgState = readBackgroundUnlockState();
       try {
         const bgRegistry =
           typeof globalThis !== 'undefined' ? globalThis.PomodoroPetBackgrounds : null;
         if (bgRegistry && typeof bgRegistry.listBackgrounds === 'function') {
-          backgrounds = bgRegistry.listBackgrounds().map(function (bg) {
+          backgrounds = bgRegistry.listBackgrounds({ unlockedIds: bgState.unlockedIds }).map(function (bg) {
             return {
               id: String(bg.id),
               name: String(bg.name),
               subtitle: typeof bg.subtitle === 'string' ? bg.subtitle : '',
+              unlocked: bg.unlocked === true,
+              priceCoins: typeof bg.priceCoins === 'number' && isFinite(bg.priceCoins) ? bg.priceCoins : 0,
+              unlockLabel: typeof bg.unlockLabel === 'string' ? bg.unlockLabel : '',
             };
           });
         }
@@ -268,13 +322,23 @@
         feedEnabled: derived.feedDisabled !== true,
         species: derived.species,
         backgrounds: backgrounds,
+        weatherMode: bgState.weatherMode,
       };
       const key = JSON.stringify(payload);
-      if (key === lastMenuStateKey) return;
+      const force = !!(options && options.force === true);
+      if (!force && key === lastMenuStateKey) return Promise.resolve(false);
       lastMenuStateKey = key;
-      invoke('shell_update_menu_state', { menu: payload }).catch(function () {});
+      return Promise.resolve(invoke('shell_update_menu_state', { menu: payload }))
+        .then(function () {
+          return true;
+        })
+        .catch(function () {
+          if (lastMenuStateKey === key) lastMenuStateKey = '';
+          return false;
+        });
     } catch (error) {
       /* 忽略 */
+      return Promise.resolve(false);
     }
   }
 
@@ -313,6 +377,7 @@
         timer: snapshot.timer,
         pet: snapshot.pet,
         bond: snapshot.bond,
+        backgrounds: snapshot.backgrounds,
         ui: snapshot.ui,
         completion: snapshot.completion,
       });
@@ -738,6 +803,30 @@
     initialized = true;
     wrapAudio();
     attachListeners();
+    try {
+      const kickBackgroundSync = function () {
+        try {
+          updateMenuState(buildSnapshot(), { force: false });
+        } catch (error) {
+          /* 忽略 */
+        }
+        publishSnapshot(true);
+      };
+      document.addEventListener('background:applied', kickBackgroundSync);
+      document.addEventListener('background:weather', kickBackgroundSync);
+      document.addEventListener('background:unlocked', kickBackgroundSync);
+      window.PomodoroDesktopHostAdapter = Object.assign({}, window.PomodoroDesktopHostAdapter || {}, {
+        syncBackgroundMenu: function () {
+          try {
+            return updateMenuState(buildSnapshot(), { force: true });
+          } catch (error) {
+            return Promise.resolve(false);
+          }
+        },
+      });
+    } catch (error) {
+      /* 忽略 */
+    }
     try {
       invoke('shell_report_ready', { role: 'host' }).catch(function () {});
     } catch (error) {

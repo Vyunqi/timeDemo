@@ -24,36 +24,72 @@ pub struct MenuBackground {
     pub name: String,
     #[serde(default)]
     pub subtitle: String,
+    #[serde(default = "default_menu_unlocked")]
+    pub unlocked: bool,
+    #[serde(default)]
+    pub price_coins: u32,
+    #[serde(default)]
+    pub unlock_label: String,
+}
+
+fn default_menu_unlocked() -> bool {
+    true
+}
+
+fn default_weather_mode() -> String {
+    "auto".to_string()
+}
+
+fn builtin_background(id: &str, name: &str, subtitle: &str) -> MenuBackground {
+    MenuBackground {
+        id: id.to_string(),
+        name: name.to_string(),
+        subtitle: subtitle.to_string(),
+        unlocked: true,
+        price_coins: 0,
+        unlock_label: String::new(),
+    }
 }
 
 fn default_backgrounds() -> Vec<MenuBackground> {
     vec![
-        MenuBackground {
-            id: "creamDesk".to_string(),
-            name: "奶油迷你书桌".to_string(),
-            subtitle: "拱形暖壁 · 迷你台灯/盆栽".to_string(),
-        },
-        MenuBackground {
-            id: "windowNook".to_string(),
-            name: "暖阳窗台小窝".to_string(),
-            subtitle: "圆拱木窗 · 飘动白云软垫".to_string(),
-        },
-        MenuBackground {
-            id: "starryBalcony".to_string(),
-            name: "星空夜灯露台".to_string(),
-            subtitle: "靛蓝夜空 · 弯月串灯栏杆".to_string(),
-        },
-        MenuBackground {
-            id: "bambooGarden".to_string(),
-            name: "抹茶竹林小院".to_string(),
-            subtitle: "分叉翠竹 · 石灯笼青石台".to_string(),
-        },
-        MenuBackground {
-            id: "none".to_string(),
-            name: "纯净无背景".to_string(),
-            subtitle: "仅小宠本体 · 极致通透".to_string(),
-        },
+        builtin_background("creamDesk", "奶油迷你书桌", "拱形暖壁 · 迷你台灯/盆栽"),
+        builtin_background("windowNook", "暖阳窗台小窝", "圆拱木窗 · 飘动白云软垫"),
+        builtin_background("starryBalcony", "星空夜灯露台", "靛蓝夜空 · 弯月串灯栏杆"),
+        builtin_background("bambooGarden", "抹茶竹林小院", "分叉翠竹 · 石灯笼青石台"),
+        builtin_background("none", "纯净无背景", "仅小宠本体 · 极致通透"),
     ]
+}
+
+/// 校验背景是否可选：非法格式 / 未知 ID / 未解锁分别返回对应错误码。
+pub fn resolve_background_selection(
+    backgrounds: &[MenuBackground],
+    background_id: &str,
+) -> Result<(), &'static str> {
+    if !is_valid_background_id(background_id) {
+        return Err("invalid-background-id");
+    }
+    let Some(target) = backgrounds.iter().find(|bg| bg.id == background_id) else {
+        return Err("unknown-background-id");
+    };
+    if !target.unlocked {
+        return Err("locked-background");
+    }
+    Ok(())
+}
+
+/// 锁定态在右键/托盘菜单中显示为 `🔒 晴雨观景台（商店 120 金币）`。
+pub fn background_menu_label(bg: &MenuBackground) -> String {
+    if bg.unlocked {
+        return bg.name.clone();
+    }
+    if bg.price_coins > 0 {
+        format!("🔒 {}（商店 {} 金币）", bg.name, bg.price_coins)
+    } else if !bg.unlock_label.trim().is_empty() {
+        format!("🔒 {}（{}）", bg.name, bg.unlock_label.trim())
+    } else {
+        format!("🔒 {}", bg.name)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -67,6 +103,8 @@ pub struct MenuStateData {
     pub species: String,
     #[serde(default = "default_backgrounds")]
     pub backgrounds: Vec<MenuBackground>,
+    #[serde(default = "default_weather_mode")]
+    pub weather_mode: String,
 }
 
 impl Default for MenuStateData {
@@ -79,6 +117,7 @@ impl Default for MenuStateData {
             feed_enabled: true,
             species: "cat".to_string(),
             backgrounds: default_backgrounds(),
+            weather_mode: default_weather_mode(),
         }
     }
 }
@@ -305,11 +344,6 @@ pub fn toggle_position_locked(app: &AppHandle) -> Result<(), String> {
 }
 
 pub fn set_pet_background(app: &AppHandle, background_id: &str) -> Result<(), String> {
-    if !is_valid_background_id(background_id) {
-        app.state::<AppState>()
-            .record_event(&format!("background-rejected:{}", background_id));
-        return Err("invalid-background-id".to_string());
-    }
     let known = app
         .state::<AppState>()
         .menu
@@ -322,10 +356,22 @@ pub fn set_pet_background(app: &AppHandle, background_id: &str) -> Result<(), St
             }
         })
         .unwrap_or_else(|_| default_backgrounds());
-    if !known.iter().any(|bg| bg.id == background_id) {
-        app.state::<AppState>()
-            .record_event(&format!("background-unknown:{}", background_id));
-        return Err("unknown-background-id".to_string());
+    if let Err(reason) = resolve_background_selection(&known, background_id) {
+        match reason {
+            "invalid-background-id" => {
+                app.state::<AppState>()
+                    .record_event(&format!("background-rejected:{}", background_id));
+            }
+            "locked-background" => {
+                app.state::<AppState>()
+                    .record_event(&format!("background-locked:{}", background_id));
+            }
+            _ => {
+                app.state::<AppState>()
+                    .record_event(&format!("background-unknown:{}", background_id));
+            }
+        }
+        return Err(reason.to_string());
     }
     let state = app.state::<AppState>();
     let _ = apply_prefs_update(app, &state, |prefs| {
@@ -425,8 +471,10 @@ pub fn build_app_menu(app: &AppHandle, for_tray: bool) -> tauri::Result<Menu<Wry
     };
     let mut background_builder = SubmenuBuilder::new(app, BACKGROUND_MENU_LABEL);
     for bg in backgrounds.iter() {
-        let item = CheckMenuItemBuilder::with_id(format!("background_{}", bg.id), bg.name.as_str())
+        let label = background_menu_label(bg);
+        let item = CheckMenuItemBuilder::with_id(format!("background_{}", bg.id), label.as_str())
             .checked(prefs.background_id == bg.id)
+            .enabled(bg.unlocked)
             .build(app)?;
         background_builder = background_builder.item(&item);
     }
@@ -601,6 +649,11 @@ pub fn shell_runtime_state(app: AppHandle) -> RuntimeState {
     runtime_state(&app)
 }
 
+#[tauri::command(rename_all = "camelCase")]
+pub fn shell_set_background(app: AppHandle, background_id: String) -> Result<(), String> {
+    set_pet_background(&app, &background_id)
+}
+
 #[tauri::command]
 pub fn shell_update_menu_state(
     app: AppHandle,
@@ -616,7 +669,8 @@ pub fn shell_update_menu_state(
         || data.feed_label != menu.feed_label
         || data.feed_enabled != menu.feed_enabled
         || data.species != menu.species
-        || data.backgrounds != menu.backgrounds;
+        || data.backgrounds != menu.backgrounds
+        || data.weather_mode != menu.weather_mode;
     let tooltip_changed = data.tooltip != menu.tooltip;
     *data = menu.clone();
     drop(data);
@@ -716,5 +770,68 @@ mod tests {
         assert_eq!(backgrounds.len(), 5);
         assert_eq!(backgrounds[0].get("id").and_then(|v| v.as_str()), Some("creamDesk"));
         assert!(backgrounds[0].get("subtitle").is_some());
+    }
+
+    fn sample_paid_menu() -> Vec<MenuBackground> {
+        vec![
+            builtin_background("creamDesk", "奶油迷你书桌", "拱形暖壁"),
+            MenuBackground {
+                id: "skyHorizon".to_string(),
+                name: "晴雨观景台".to_string(),
+                subtitle: "实时昼夜流转".to_string(),
+                unlocked: false,
+                price_coins: 120,
+                unlock_label: "商店 · 120 金币".to_string(),
+            },
+        ]
+    }
+
+    #[test]
+    fn background_selection_blocks_locked_paid_scene() {
+        let mut list = sample_paid_menu();
+        assert_eq!(resolve_background_selection(&list, "creamDesk"), Ok(()));
+        assert_eq!(
+            resolve_background_selection(&list, "skyHorizon"),
+            Err("locked-background")
+        );
+        assert_eq!(
+            resolve_background_selection(&list, "missingScene"),
+            Err("unknown-background-id")
+        );
+        assert_eq!(
+            resolve_background_selection(&list, "BAD ID"),
+            Err("invalid-background-id")
+        );
+        list[1].unlocked = true;
+        assert_eq!(resolve_background_selection(&list, "skyHorizon"), Ok(()));
+    }
+
+    #[test]
+    fn locked_background_menu_label_matches_shop_spec() {
+        let list = sample_paid_menu();
+        assert_eq!(background_menu_label(&list[0]), "奶油迷你书桌");
+        assert_eq!(background_menu_label(&list[1]), "🔒 晴雨观景台（商店 120 金币）");
+        let mut unlocked = list[1].clone();
+        unlocked.unlocked = true;
+        assert_eq!(background_menu_label(&unlocked), "晴雨观景台");
+    }
+
+    #[test]
+    fn menu_background_deserializes_legacy_without_unlock_fields() {
+        let legacy = "{\"id\":\"creamDesk\",\"name\":\"奶油迷你书桌\",\"subtitle\":\"旧版\"}";
+        let parsed: MenuBackground = serde_json::from_str(legacy).unwrap();
+        assert!(parsed.unlocked);
+        assert_eq!(parsed.price_coins, 0);
+        assert_eq!(parsed.unlock_label, "");
+        let menu_json = serde_json::to_value(MenuStateData::default()).unwrap();
+        assert_eq!(menu_json.get("weatherMode").and_then(|v| v.as_str()), Some("auto"));
+    }
+
+    #[test]
+    fn shell_set_background_command_is_exported() {
+        // 编译期断言命令签名存在（实际越权拦截由 resolve_background_selection 与 set_pet_background 共同保证）
+        let _handler = shell_set_background;
+        let _resolve = resolve_background_selection;
+        let _label = background_menu_label;
     }
 }

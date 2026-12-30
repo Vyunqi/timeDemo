@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const CACHE_NAME = 'timedemo-shell-v6';
+const CACHE_NAME = 'timedemo-shell-v7';
 const INDEX_URL = new URL('./index.html', self.location.href).href;
 const NAVIGATE_TIMEOUT_MS = 3000;
 

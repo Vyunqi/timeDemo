@@ -366,3 +366,46 @@ test('pet-scene-ai: cancelSceneAi 清空阶段/表情/目标并保留合法冷�
   assert.equal(ai.lastPropId, null);
   assert.equal(ai.phase, 'cooldown');
 });
+
+test('pet-scene-ai: skyHorizon 3 个气象物件均可召唤互动、跑位站位并驱动微动画', () => {
+  const bg = BG.getBackground('skyHorizon');
+  assert.ok(bg && bg.dynamic === true, '缺少 skyHorizon 动态背景');
+  const propIds = ['weatherChime', 'skyLantern', 'rainSaucerPlant'];
+  propIds.forEach((propId) => {
+    const prop = bg.props.find((p) => p.id === propId);
+    assert.ok(prop, '缺少 prop ' + propId);
+    const ai = AI.createSceneAiState({ cooldownSec: 12 });
+    const stage = makeStage({ x: prop.standX > 46 ? 20 : 80 });
+    const requested = AI.requestPropInteraction(bg, ai, propId, {
+      source: 'user',
+      mode: 'idle',
+      reducedMotion: false,
+    });
+    assert.equal(requested.ok, true, propId + ' 应允许用户点击召唤');
+    const events = stepUntilPhase(ai, bg, stage, 'idle', 'interact', { rng: makeRng([0.5]) }, 800);
+    const startEv = events.find((e) => e.type === 'interactStart' && e.prop.id === propId);
+    assert.ok(startEv, propId + ' 应触发 interactStart');
+    assert.equal(startEv.source, 'user');
+    assert.equal(startEv.line, prop.lines[0]);
+    assert.equal(stage.x, prop.standX, propId + ' 应小跑到 standX');
+    assert.equal(stage.facing, prop.facing);
+    AI.stepSceneAi(ai, bg, stage, 'idle', 0.1, { rng: makeRng([0.5]) });
+    assert.ok(prop.poses.includes(stage.pose), propId + ' 进入互动姿态');
+    const anim = AI.getPropAnim(ai);
+    assert.equal(anim.propId, propId);
+    assert.equal(anim.kind, prop.propAnimKind);
+    const endEvents = stepUntilPhase(ai, bg, stage, 'idle', 'cooldown', { rng: makeRng([0.5]) }, 800);
+    assert.ok(endEvents.some((e) => e.type === 'interactEnd' && e.prop.id === propId));
+
+    // focus / longBreak 下仍严格禁扰
+    const blockedAi = AI.createSceneAiState({ cooldownSec: 12 });
+    assert.equal(
+      AI.requestPropInteraction(bg, blockedAi, propId, { source: 'user', mode: 'focus', reducedMotion: false }).reason,
+      'mode-blocked'
+    );
+    assert.equal(
+      AI.requestPropInteraction(bg, blockedAi, propId, { source: 'user', mode: 'longBreak', reducedMotion: false }).reason,
+      'mode-blocked'
+    );
+  });
+});

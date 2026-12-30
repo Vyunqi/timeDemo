@@ -1,7 +1,7 @@
 # timeDemo 无边框透明桌面桌宠（Tauri v2 · Windows）
 
 本目录是与根目录纯静态 Web 版**物理隔离**的桌面壳实现：
-- 根目录 `index.html` / `styles.css` / `src/*` / `sw.js` / `package.json` / `tests/*` **零修改**，GitHub Pages、`file://`、`node scripts/serve.mjs` 与 201 条既有单测保持原样；
+- 根目录 `index.html` / `styles.css` / `src/*` / `sw.js` / `package.json` / `tests/*` 是唯一 Web 源码（零依赖免构建）；桌面壳只通过 `desktop/scripts/prepare-assets.mjs` 单向同步到 `desktop/.dist/`，不维护第二套源码。根目录新增的「Windows 桌面版」网页下载入口（设置弹层分组 + Windows 桌面宽屏底部轻提示条 + `sw.js` 预缓存）同样由该脚本同步并嵌入桌面壳，且在 Tauri 原生壳内通过 `PomodoroNativeBridge.isNative()` 自动隐藏；
 - 桌面壳仅依赖 Tauri v2 + 系统 WebView2，产物为约 5–15MB 级的免安装便携 `.exe`（同时配置了 NSIS 安装包）。
 
 ## 1. 目录结构
@@ -94,6 +94,19 @@ Push-Location desktop/src-tauri; cargo tauri build --bundles nsis --no-sign --ci
 
 - 首次 `cargo tauri build --bundles nsis` 会自动下载 NSIS 工具到 `%LOCALAPPDATA%\tauri`；若本机未安装 NSIS 或网络受限，可先交付 `target/release/timedemo-desktop.exe` 便携版，并在 CI/安装环境再打 NSIS。
 - 目标系统需 WebView2 Runtime（Windows 11 自带；本机实测 `159.0.4402.78`）；Win10 安装包由 `downloadBootstrapper` 自动补装。
+
+### GitHub Actions 自动发版（`.github/workflows/release-desktop.yml`）
+
+- 触发方式：
+  - 推送 `v*` tag（如 `v0.1.0`）：在 GitHub 云端 `windows-latest` 从零依次执行 `npm test` → `node --test desktop/tests/*.test.js` → `node desktop/scripts/prepare-assets.mjs` → `cargo test --manifest-path desktop/src-tauri/Cargo.toml --locked` 质量门禁，随后用 `npx --yes @tauri-apps/cli@2.12.0 build --bundles nsis --no-sign --ci` 构建便携 `.exe` 与 NSIS 安装包，并**自动公开正式发布 Release**（`draft=false`）；
+  - `workflow_dispatch` 手动试跑：需填写 `tag`，`draft` 默认 `true`（先建草稿 Release，核对附件与说明后再手动 Publish）。
+- Release 附件命名：`timeDemo-<tag>-windows-x64-portable.exe`（来自 `target/release/timedemo-desktop.exe`）、`timeDemo-<tag>-windows-x64-setup.exe`（来自 `target/release/bundle/nsis/timeDemo_<version>_x64-setup.exe`）、`SHA256SUMS.txt`；中文 `RELEASE_NOTES.md` 作为 Release 正文并随 workflow artifacts 一起存档。网页版下载入口固定跳转 `https://github.com/Vyunqi/timeDemo/releases/latest`，后续发新版本无需改网页。
+- 版本号需三处同步：git tag `vX.Y.Z`、`desktop/src-tauri/tauri.conf.json` 的 `version`、`desktop/src-tauri/Cargo.toml` 的 `version`；workflow 的版本守护步骤会在不一致时直接失败，避免产物名与 tag 错位。
+- 首次 `v0.1.0` 发布步骤：
+  1. 确认 `main` 已包含发版提交，且本地门禁（`npm test`、`node --test desktop/tests/*.test.js`、`cargo test --locked`）全绿；
+  2. 执行 `git tag v0.1.0` 并 `git push origin v0.1.0`（或在 GitHub Releases 页面新建 `v0.1.0` tag）触发云端构建；
+  3. 等待 workflow 完成，在 Actions artifacts 与 GitHub Release 页面核对两份 exe、`SHA256SUMS.txt` 与中文说明（未签名 SmartScreen 指引、WebView2 要求、本地隐私说明）；
+  4. 确认 `https://github.com/Vyunqi/timeDemo/releases/latest` 可正常访问后，再合并/推送网页版下载入口到 `main` 触发 GitHub Pages 更新，避免上线初期 404。
 
 ## 6. 受控启动冒烟（无残留进程）
 

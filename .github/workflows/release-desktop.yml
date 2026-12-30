@@ -1,0 +1,266 @@
+name: Release Windows Desktop Pet
+
+# 触发方式：
+#   1) 推送 v* tag（例如 v0.1.0）：从源码零起点跑完质量门禁 → 编译便携 exe + NSIS 安装包 → 自动公开正式 Release（draft=false）；
+#   2) workflow_dispatch 手动试跑：默认 draft=true，先建草稿 Release 方便检查附件与说明后再手动 Publish。
+# 产物命名：timeDemo-<tag>-windows-x64-portable.exe / timeDemo-<tag>-windows-x64-setup.exe / SHA256SUMS.txt
+# 网页入口固定跳转 https://github.com/Vyunqi/timeDemo/releases/latest ，后续升级零改网页。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发版标签（例如 v0.1.0，须与 tauri.conf.json / Cargo.toml 版本一致）'
+        required: true
+        default: 'v0.1.0'
+        type: string
+      draft:
+        description: '创建为 Draft 草稿 Release（勾选可先检查附件与说明再手动 Publish）'
+        required: false
+        default: true
+        type: boolean
+
+# 仓库默认 workflow 权限为 read，这里必须显式申请 contents: write 才能创建 Release / 上传附件。
+permissions:
+  contents: write
+
+# 防止同一 tag 被并发重复触发导致资产上传冲突。
+concurrency:
+  group: release-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Windows x64 Build, Test & Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+          cache-on-failure: true
+
+      - name: Resolve release metadata & guard version consistency
+        id: meta
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          TAG_INPUT: ${{ inputs.tag }}
+          DRAFT_INPUT: ${{ inputs.draft }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $tauriConf = Get-Content 'desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json
+          $tauriVer = [string]$tauriConf.version
+          $cargoMatch = Select-String -Path 'desktop/src-tauri/Cargo.toml' -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $cargoMatch) { throw 'Cannot parse version from desktop/src-tauri/Cargo.toml' }
+          $cargoVer = $cargoMatch.Matches[0].Groups[1].Value
+
+          if ($tauriVer -ne $cargoVer) {
+            throw "Version mismatch: tauri.conf.json ($tauriVer) != Cargo.toml ($cargoVer)"
+          }
+
+          if ($env:EVENT_NAME -eq 'push' -and $env:REF_TYPE -eq 'tag') {
+            # 推 v* tag：自动公开正式发布（负责人已拍板 draft=false）。
+            $tag = $env:REF_NAME
+            $isDraft = 'false'
+          } else {
+            # workflow_dispatch 手动试跑：默认 Draft 草稿（由 inputs.draft 控制）。
+            $tag = ([string]$env:TAG_INPUT).Trim()
+            if (-not $tag.StartsWith('v')) { $tag = "v$tag" }
+            $isDraft = if ($env:DRAFT_INPUT -eq 'true') { 'true' } else { 'false' }
+          }
+
+          $expectedTag = "v$tauriVer"
+          if ($tag -ne $expectedTag) {
+            throw "Tag mismatch: target tag ($tag) != expected ($expectedTag) from tauri.conf.json"
+          }
+
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$tauriVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "draft=$isDraft" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Resolved release tag=$tag version=$tauriVer draft=$isDraft"
+
+      # ---------------- 质量门禁（任一失败即阻断编译与发版） ----------------
+      - name: Gate 1 - Web baseline unit tests (201+)
+        run: npm test
+
+      - name: Gate 2 - Desktop JS pure-logic unit tests (38+)
+        run: node --test desktop/tests/*.test.js
+
+      - name: Gate 3 - Prepare desktop/.dist staging assets
+        # tauri.conf.json 的 frontendDist 为 ../.dist（gitignored），且 tauri::generate_context! 在编译期嵌入它，
+        # 所以必须先于 cargo test / tauri build 生成 staging 资源。
+        run: node desktop/scripts/prepare-assets.mjs
+
+      - name: Gate 4 - Rust unit tests (29+)
+        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --locked
+
+      # ---------------- Tauri Release 打包 ----------------
+      # 使用 @tauri-apps/cli 2.12.0（与本地验证过的 cargo tauri 2.12.0 版本一致，兼容 Cargo.toml 的 tauri = 2.11.1），
+      # 通过 npx 临时安装，不修改 package.json（遵守零依赖红线），也不依赖全局 tauri 命令。
+      # 备选：cargo install tauri-cli --version 2.12.0 --locked 后执行 cargo tauri build --bundles nsis --no-sign --ci
+      - name: Build Windows portable exe & NSIS installer
+        working-directory: desktop/src-tauri
+        run: npx --yes @tauri-apps/cli@2.12.0 build --bundles nsis --no-sign --ci
+
+      - name: Stage named release assets & generate SHA256SUMS.txt
+        id: assets
+        shell: pwsh
+        env:
+          META_VERSION: ${{ steps.meta.outputs.version }}
+          META_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = $env:META_VERSION
+          $tag = $env:META_TAG
+          $outDir = 'release-assets'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $srcPortable = 'desktop/src-tauri/target/release/timedemo-desktop.exe'
+          $srcSetup = "desktop/src-tauri/target/release/bundle/nsis/timeDemo_${ver}_x64-setup.exe"
+          if (-not (Test-Path $srcPortable)) { throw "Missing portable binary: $srcPortable" }
+          if (-not (Test-Path $srcSetup)) { throw "Missing NSIS setup binary: $srcSetup" }
+
+          $portableName = "timeDemo-$tag-windows-x64-portable.exe"
+          $setupName = "timeDemo-$tag-windows-x64-setup.exe"
+          $dstPortable = Join-Path $outDir $portableName
+          $dstSetup = Join-Path $outDir $setupName
+
+          Copy-Item -Path $srcPortable -Destination $dstPortable -Force
+          Copy-Item -Path $srcSetup -Destination $dstSetup -Force
+
+          $portableHash = (Get-FileHash -Path $dstPortable -Algorithm SHA256).Hash.ToLowerInvariant()
+          $setupHash = (Get-FileHash -Path $dstSetup -Algorithm SHA256).Hash.ToLowerInvariant()
+          $portableMB = [math]::Round((Get-Item $dstPortable).Length / 1MB, 2)
+          $setupMB = [math]::Round((Get-Item $dstSetup).Length / 1MB, 2)
+
+          $checksumContent = "$portableHash  $portableName`n$setupHash  $setupName`n"
+          [System.IO.File]::WriteAllText((Join-Path $outDir 'SHA256SUMS.txt'), $checksumContent, [System.Text.Encoding]::ASCII)
+
+          # 中文 Release Notes：单引号 here-string 避免 PowerShell 变量/反引号转义歧义，再用 token 替换真实值。
+          # 注意：真实 4 物种为 奶油橘猫、焦糖柴犬、暖栗小熊猫、雾蓝小企鹅（严禁写回旧笔误文案）。
+          $notesTemplate = @'
+          ## 番茄闹钟 · Windows 无边框像素桌宠 `__TAG__`
+
+          把网页里的奶油像素小宠请到你的 Windows 桌面上——无需一直开着浏览器窗口，让奶油橘猫、焦糖柴犬、暖栗小熊猫、雾蓝小企鹅直接坐在任务栏上方陪你专注和休息。
+
+          ### 该下哪一个？（二选一即可）
+
+          - **便携免安装版（推荐 Win11 / 新版 Win10）**：`__PORTABLE_NAME__`（约 __PORTABLE_MB__ MB）
+            下载后**双击即可直接运行**，免安装、不写注册表与开始菜单，放进任意文件夹都能用。
+          - **安装向导版（推荐老版本 Win10 / 需要快捷方式）**：`__SETUP_NAME__`（约 __SETUP_MB__ MB）
+            简体中文安装向导，自动创建桌面与开始菜单快捷方式；老 Win10 缺少 WebView2 时会自动引导补装。
+
+          > 系统要求：Windows 10 / 11（64 位）。
+
+          ### 核心亮点
+
+          - **116×36 紧凑宽幅无边框透明桌宠**：悬停贴边置顶不挡正文，透明区域点击穿透，不打扰办公与切窗。
+          - **5 档可切换像素场景 + 12 个交互物件**：随心切换书桌氛围，点击物件还能触发趣味互动。
+          - **4 种奶油像素宠物 · V2 48 帧流畅动画**：奶油橘猫、焦糖柴犬、暖栗小熊猫、雾蓝小企鹅各具专属小动作，同步番茄专注与休息状态。
+          - **专注金币与零食商店**：自然完成专注赚取金币，兑换特殊零食投喂养成。
+
+          ### 首次打开提示与隐私说明
+
+          - **Windows SmartScreen 提醒**：个人开源作品暂未购买商业代码签名证书，首次运行若弹出「Windows 已保护你的电脑」，点击 **「更多信息」→「仍要运行」** 即可放心启动，之后不会重复拦截。
+          - **本地隐私承诺**：专注统计、金币与宠物好感度仅存储在你的本机电脑，零账号、零联网上报、零后台采集。
+
+          ### 文件校验（SHA256）
+
+          ```text
+          __PORTABLE_HASH__  __PORTABLE_NAME__
+          __SETUP_HASH__  __SETUP_NAME__
+          ```
+          '@
+
+          $notes = $notesTemplate
+          $notes = $notes.Replace('__TAG__', $tag)
+          $notes = $notes.Replace('__PORTABLE_NAME__', $portableName)
+          $notes = $notes.Replace('__SETUP_NAME__', $setupName)
+          $notes = $notes.Replace('__PORTABLE_MB__', [string]$portableMB)
+          $notes = $notes.Replace('__SETUP_MB__', [string]$setupMB)
+          $notes = $notes.Replace('__PORTABLE_HASH__', $portableHash)
+          $notes = $notes.Replace('__SETUP_HASH__', $setupHash)
+          [System.IO.File]::WriteAllText((Join-Path $outDir 'RELEASE_NOTES.md'), $notes, [System.Text.UTF8Encoding]::new($false))
+
+          Write-Host "Staged: $portableName ($portableMB MB), $setupName ($setupMB MB)"
+
+      - name: Upload build artifacts to workflow run
+        uses: actions/upload-artifact@v4
+        with:
+          name: timeDemo-${{ steps.meta.outputs.tag }}-windows-x64
+          path: release-assets/*
+          retention-days: 30
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          META_TAG: ${{ steps.meta.outputs.tag }}
+          META_DRAFT: ${{ steps.meta.outputs.draft }}
+          EVENT_NAME: ${{ github.event_name }}
+          GH_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:META_TAG
+          $isDraft = ($env:META_DRAFT -eq 'true')
+          $files = @(
+            "release-assets/timeDemo-$tag-windows-x64-portable.exe",
+            "release-assets/timeDemo-$tag-windows-x64-setup.exe",
+            'release-assets/SHA256SUMS.txt'
+          )
+
+          $exists = $false
+          $prevEAP = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          & gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevEAP
+
+          if ($exists) {
+            # 幂等覆盖：同 tag 重跑时更新已有资产与说明，不重复创建 Release。
+            & gh release upload $tag @files --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
+            if ($env:EVENT_NAME -eq 'push') {
+              # 推 tag 必须公开正式发布：即便之前是手动试跑留下的 Draft，也在这里一并 Publish。
+              & gh release edit $tag --title "timeDemo $tag · Windows 无边框桌宠" --notes-file release-assets/RELEASE_NOTES.md --draft=false
+            } else {
+              & gh release edit $tag --title "timeDemo $tag · Windows 无边框桌宠" --notes-file release-assets/RELEASE_NOTES.md
+            }
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed with exit code $LASTEXITCODE" }
+          } else {
+            $argsList = @(
+              'release', 'create', $tag,
+              $files[0], $files[1], $files[2],
+              '--title', "timeDemo $tag · Windows 无边框桌宠",
+              '--notes-file', 'release-assets/RELEASE_NOTES.md'
+            )
+            if ($isDraft) {
+              $argsList += '--draft'
+            }
+            if ($env:EVENT_NAME -ne 'push') {
+              # 手动试跑时 tag 可能尚不存在：把 tag 指向本次运行的 commit。
+              $argsList += @('--target', $env:GH_SHA)
+            }
+            & gh @argsList
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+          }
+          Write-Host "Release $tag ready (draft=$isDraft, reused=$exists)"

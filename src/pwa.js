@@ -10,6 +10,8 @@
   'use strict';
 
   const PWA_STORAGE_KEY = 'timeDemo.pwa.v1';
+  const DESKTOP_DOWNLOAD_STORAGE_KEY = 'timeDemo.desktopDownload.v1';
+  const DESKTOP_RELEASE_URL = 'https://github.com/Vyunqi/timeDemo/releases/latest';
   const THEME_COLORS = Object.freeze({
     focus: '#FDF6F4',
     shortBreak: '#F1F9F6',
@@ -86,6 +88,7 @@
     const isQQ = /QQ\//i.test(ua);
     const isInApp = isWeChat || isQQ;
     const isAndroid = /Android/i.test(ua);
+    const isWindows = /Windows/i.test(ua) && !isIos && !isAndroid;
     const isIosSafari =
       isIos &&
       !isInApp &&
@@ -123,6 +126,7 @@
       isIos: isIos,
       isIosSafari: isIosSafari,
       isAndroid: isAndroid,
+      isWindows: isWindows,
       isAndroidChrome: isAndroidChrome,
       isInApp: isInApp,
       inAppKind: inAppKind,
@@ -151,6 +155,21 @@
     if (platform && platform.scenario === 'ios-safari') return 'ios';
     if (platform && platform.scenario === 'in-app') return 'in-app';
     return 'generic';
+  }
+
+  function shouldShowDesktopDownloadSettings(platform) {
+    return !!platform && !platform.isNative;
+  }
+
+  function shouldShowDesktopDownloadBar(platform, options) {
+    if (!platform) return false;
+    if (platform.isNative || platform.isMobile || platform.isInApp || !platform.isWindows) {
+      return false;
+    }
+    const opts = options && typeof options === 'object' ? options : {};
+    if (opts.dismissed === true || opts.pwaBarVisible === true) return false;
+    if (opts.status !== 'idle' && opts.status !== 'completed') return false;
+    return true;
   }
 
   function normalizeDismissState(raw) {
@@ -195,6 +214,54 @@
         return false;
       }
       storage.setItem(PWA_STORAGE_KEY, JSON.stringify(payload));
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function normalizeDesktopDownloadDismiss(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { schemaVersion: 1, dismissed: false, dismissedAt: 0 };
+    }
+    const dismissed = raw.dismissed === true;
+    const dismissedAt =
+      typeof raw.dismissedAt === 'number' && isFinite(raw.dismissedAt) && raw.dismissedAt >= 0
+        ? Math.floor(raw.dismissedAt)
+        : 0;
+    return { schemaVersion: 1, dismissed: dismissed, dismissedAt: dismissed ? dismissedAt : 0 };
+  }
+
+  function loadDesktopDownloadDismiss(storage) {
+    try {
+      if (!storage || typeof storage.getItem !== 'function') {
+        return normalizeDesktopDownloadDismiss(null);
+      }
+      const rawText = storage.getItem(DESKTOP_DOWNLOAD_STORAGE_KEY);
+      if (typeof rawText !== 'string' || rawText.trim() === '') {
+        return normalizeDesktopDownloadDismiss(null);
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch (error) {
+        return normalizeDesktopDownloadDismiss(null);
+      }
+      return normalizeDesktopDownloadDismiss(parsed);
+    } catch (error) {
+      return normalizeDesktopDownloadDismiss(null);
+    }
+  }
+
+  function saveDesktopDownloadDismiss(storage, nowMs) {
+    const dismissedAt =
+      typeof nowMs === 'number' && isFinite(nowMs) ? Math.floor(nowMs) : Date.now();
+    const payload = { schemaVersion: 1, dismissed: true, dismissedAt: dismissedAt };
+    try {
+      if (!storage || typeof storage.setItem !== 'function') {
+        return false;
+      }
+      storage.setItem(DESKTOP_DOWNLOAD_STORAGE_KEY, JSON.stringify(payload));
       return true;
     } catch (error) {
       return false;
@@ -314,12 +381,37 @@
     });
   }
 
+  function bindLinkKeyGuard(element) {
+    if (!element || typeof element.addEventListener !== 'function') {
+      return;
+    }
+    element.addEventListener('keydown', function (event) {
+      if (event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
+      const key = event.key;
+      const isSpace = key === ' ' || key === 'Spacebar' || event.code === 'Space';
+      const isEnter = key === 'Enter' || event.code === 'Enter';
+      if (isSpace) {
+        event.preventDefault();
+        event.stopPropagation();
+      } else if (isEnter) {
+        event.stopPropagation();
+      }
+    });
+  }
+
   function boot() {
     const el = {
       installBar: document.getElementById('pwa-install-bar'),
       installText: document.getElementById('pwa-install-text'),
       installActionBtn: document.getElementById('pwa-install-action-btn'),
       installDismissBtn: document.getElementById('pwa-install-dismiss-btn'),
+      desktopSettingsGroup: document.getElementById('desktop-download-settings-group'),
+      desktopSettingsLink: document.getElementById('desktop-download-settings-link'),
+      desktopBar: document.getElementById('desktop-download-bar'),
+      desktopBarLink: document.getElementById('desktop-download-bar-link'),
+      desktopBarDismiss: document.getElementById('desktop-download-bar-dismiss'),
       guideOverlay: document.getElementById('pwa-guide-overlay'),
       guideModal: document.getElementById('pwa-guide-modal'),
       guideCloseBtn: document.getElementById('pwa-guide-close-btn'),
@@ -338,6 +430,8 @@
 
     const initialDismiss = loadDismissState(getStorage());
     let dismissed = initialDismiss.dismissed;
+    const initialDesktopDismiss = loadDesktopDownloadDismiss(getStorage());
+    let desktopDismissed = initialDesktopDismiss.dismissed;
     let installedThisSession = false;
     let deferredPrompt = null;
     let guideOpen = false;
@@ -447,11 +541,13 @@
 
     function refreshUI() {
       const platform = detectPlatform(readEnv());
+      const bodyStatus = readBodyStatus();
+      let pwaBarVisible = false;
       if (el.installBar) {
         const mode = resolveInstallBarMode(platform, {
           dismissed: dismissed,
           installed: installedThisSession,
-          status: readBodyStatus(),
+          status: bodyStatus,
           hasDeferredPrompt: !!deferredPrompt,
         });
         if (mode && INSTALL_COPY[mode]) {
@@ -459,10 +555,24 @@
           if (el.installActionBtn) el.installActionBtn.textContent = INSTALL_COPY[mode].action;
           el.installBar.dataset.mode = mode;
           el.installBar.hidden = false;
+          pwaBarVisible = true;
         } else {
           el.installBar.hidden = true;
           el.installBar.dataset.mode = '';
         }
+      }
+
+      if (el.desktopSettingsGroup) {
+        el.desktopSettingsGroup.hidden = !shouldShowDesktopDownloadSettings(platform);
+      }
+
+      if (el.desktopBar) {
+        const showDesktopBar = shouldShowDesktopDownloadBar(platform, {
+          dismissed: desktopDismissed,
+          pwaBarVisible: pwaBarVisible,
+          status: bodyStatus,
+        });
+        el.desktopBar.hidden = !showDesktopBar;
       }
 
       if (el.settingsGroup) {
@@ -535,6 +645,20 @@
       saveDismissState(getStorage(), Date.now());
       refreshUI();
       dispatchToast(TEXT.toastDismissed);
+      try {
+        const primary = document.getElementById('primary-action-btn');
+        if (primary && typeof primary.focus === 'function') {
+          primary.focus({ preventScroll: true });
+        }
+      } catch (error) {
+        /* 忽略 */
+      }
+    }
+
+    function handleDesktopDownloadDismiss() {
+      desktopDismissed = true;
+      saveDesktopDownloadDismiss(getStorage(), Date.now());
+      refreshUI();
       try {
         const primary = document.getElementById('primary-action-btn');
         if (primary && typeof primary.focus === 'function') {
@@ -641,6 +765,9 @@
     function bindUI() {
       bindActivationKey(el.installActionBtn, handleInstallAction);
       bindActivationKey(el.installDismissBtn, handleDismiss);
+      bindActivationKey(el.desktopBarDismiss, handleDesktopDownloadDismiss);
+      bindLinkKeyGuard(el.desktopSettingsLink);
+      bindLinkKeyGuard(el.desktopBarLink);
       bindActivationKey(el.settingsActionBtn, handleSettingsAction);
       bindActivationKey(el.guideCloseBtn, function () {
         closeGuide(true);
@@ -705,6 +832,8 @@
   }
 
   api.PWA_STORAGE_KEY = PWA_STORAGE_KEY;
+  api.DESKTOP_DOWNLOAD_STORAGE_KEY = DESKTOP_DOWNLOAD_STORAGE_KEY;
+  api.DESKTOP_RELEASE_URL = DESKTOP_RELEASE_URL;
   api.THEME_COLORS = THEME_COLORS;
   api.INSTALL_COPY = INSTALL_COPY;
   api.resolveThemeColor = resolveThemeColor;
@@ -714,9 +843,13 @@
   api.isIosSafariUninstalled = isIosSafariUninstalled;
   api.resolveInstallBarMode = resolveInstallBarMode;
   api.getGuideVariant = getGuideVariant;
+  api.shouldShowDesktopDownloadSettings = shouldShowDesktopDownloadSettings;
+  api.shouldShowDesktopDownloadBar = shouldShowDesktopDownloadBar;
   api.normalizeDismissState = normalizeDismissState;
   api.loadDismissState = loadDismissState;
   api.saveDismissState = saveDismissState;
+  api.loadDesktopDownloadDismiss = loadDesktopDownloadDismiss;
+  api.saveDesktopDownloadDismiss = saveDesktopDownloadDismiss;
   api.readEnv = readEnv;
 
   if (hasDom()) {

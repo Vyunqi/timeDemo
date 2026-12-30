@@ -174,6 +174,35 @@
       </div>
     </div>
 
+    <div class="pwa-install-bar desktop-download-bar" id="desktop-download-bar" data-testid="desktop-download-bar" hidden>
+      <span class="pwa-install-icon desktop-download-icon" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" focusable="false">
+          <rect x="3" y="4.5" width="18" height="12.5" rx="2.5" stroke="currentColor" stroke-width="1.8" />
+          <path d="M8.5 20h7M12 17v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          <path d="M9.5 10.5c.7-.8 1.8-.8 2.5 0m2.5 0c.7-.8 1.8-.8 2.5 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        </svg>
+      </span>
+      <p class="pwa-install-text" id="desktop-download-bar-text">把无边框像素桌宠放到 Windows 桌面任务栏</p>
+      <div class="pwa-install-actions">
+        <a
+          class="pwa-install-action desktop-download-bar-action"
+          id="desktop-download-bar-link"
+          data-testid="desktop-download-bar-link"
+          href="https://github.com/Vyunqi/timeDemo/releases/latest"
+          target="_blank"
+          rel="noopener noreferrer"
+        >下载桌面版</a>
+        <button
+          type="button"
+          class="pwa-install-dismiss"
+          id="desktop-download-bar-dismiss"
+          data-testid="desktop-download-bar-dismiss"
+          aria-label="不再提示下载桌面版"
+          title="不再提示下载桌面版"
+        >&times;</button>
+      </div>
+    </div>
+
     <p class="shortcuts">
       <span><kbd>空格</kbd> 开始/暂停</span>
       <span class="shortcut-sep" aria-hidden="true">·</span>
@@ -253,6 +282,39 @@
           <legend class="group-title">陪伴宠物</legend>
           <div class="pet-settings-grid" id="pet-settings-grid" role="radiogroup" aria-label="选择陪伴宠物"></div>
           <p class="setting-hint">切换后立即生效，每只宠物都有专属动作与小零食</p>
+        </fieldset>
+
+        <fieldset
+          class="form-group desktop-download-group"
+          id="desktop-download-settings-group"
+          data-testid="desktop-download-settings-group"
+          hidden
+        >
+          <legend class="group-title">Windows 桌面版</legend>
+          <div class="setting-list">
+            <div class="setting-row desktop-download-row">
+              <div class="setting-info">
+                <span class="setting-label">Windows 无边框桌宠</span>
+                <p class="setting-hint desktop-download-desc">
+                  脱离浏览器窗口，将像素小宠与 5 档书桌小景直接放在桌面任务栏上
+                </p>
+              </div>
+              <div class="setting-controls">
+                <a
+                  class="desktop-download-btn"
+                  id="desktop-download-settings-link"
+                  data-testid="desktop-download-settings-link"
+                  href="https://github.com/Vyunqi/timeDemo/releases/latest"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="前往 GitHub Releases 下载最新版 Windows 无边框桌宠（将在新标签页打开）"
+                >前往下载最新版</a>
+              </div>
+            </div>
+          </div>
+          <p class="setting-hint desktop-download-footnote">
+            支持 Win10/11 64 位 · 首次打开如遇系统提示请点「更多信息 → 仍要运行」
+          </p>
         </fieldset>
 
         <fieldset class="form-group pwa-settings-group" id="pwa-settings-group" data-testid="pwa-settings-group" hidden>

@@ -25,8 +25,12 @@
 
   const SHOP_STORAGE_KEY =
     Core && typeof Core.SHOP_STORAGE_KEY === 'string' ? Core.SHOP_STORAGE_KEY : 'timeDemo.shop.v1';
+  const BACKGROUND_STORAGE_KEY = 'timeDemo.backgrounds.v1';
   const SCHEMA_VERSION = 1;
+  const BACKGROUND_SCHEMA_VERSION = 1;
   const DEFAULT_TREAT_IDS = ['strawberryDaifuku', 'honeyStarCookie', 'rainbowMacaron', 'royalBento'];
+  const DEFAULT_BACKGROUND_IDS = ['skyHorizon'];
+  const BACKGROUND_WEATHER_MODES = ['auto', 'clear', 'cloudy', 'rain', 'snow'];
   const SPECIAL_TREAT_CAP = 9;
   const COIN_CAP = 99999;
   const RECENT_TOKENS_LIMIT = 20;
@@ -138,10 +142,116 @@
     }
   }
 
+  /* ---------- 独立背景解锁存储键 timeDemo.backgrounds.v1（严禁污染 timeDemo.shop.v1） ---------- */
+
+  function backgroundIdWhitelist() {
+    if (Core && Array.isArray(Core.BACKGROUND_IDS)) return Core.BACKGROUND_IDS;
+    return DEFAULT_BACKGROUND_IDS;
+  }
+
+  function backgroundWeatherModes() {
+    if (Core && Array.isArray(Core.BACKGROUND_WEATHER_MODES)) return Core.BACKGROUND_WEATHER_MODES;
+    return BACKGROUND_WEATHER_MODES;
+  }
+
+  function normalizeWeatherMode(value) {
+    const modes = backgroundWeatherModes();
+    return typeof value === 'string' && modes.indexOf(value) !== -1 ? value : 'auto';
+  }
+
+  function normalizeUnlockedBackgroundIds(source) {
+    const src = isPlainObject(source) ? source : {};
+    const rawList = Array.isArray(src.unlockedIds)
+      ? src.unlockedIds
+      : Array.isArray(src.unlockedBackgrounds)
+        ? src.unlockedBackgrounds
+        : [];
+    const whitelist = backgroundIdWhitelist();
+    const ids = [];
+    for (let i = 0; i < rawList.length; i += 1) {
+      const id = rawList[i];
+      if (typeof id === 'string' && whitelist.indexOf(id) !== -1 && ids.indexOf(id) === -1) {
+        ids.push(id);
+      }
+    }
+    return ids;
+  }
+
+  function normalizeBackgroundState(raw) {
+    const source = isPlainObject(raw) ? raw : {};
+    const ids = normalizeUnlockedBackgroundIds(source);
+    const rawEquipped = source.equippedWebBackgroundId;
+    const equipped =
+      typeof rawEquipped === 'string' && ids.indexOf(rawEquipped) !== -1 ? rawEquipped : null;
+    return {
+      schemaVersion: BACKGROUND_SCHEMA_VERSION,
+      unlockedIds: ids,
+      unlockedBackgrounds: ids.slice(),
+      equippedWebBackgroundId: equipped,
+      weatherMode: normalizeWeatherMode(source.weatherMode),
+    };
+  }
+
+  function createDefaultBackgroundState() {
+    return normalizeBackgroundState({});
+  }
+
+  function loadBackgroundState(storage) {
+    try {
+      if (!storage || typeof storage.getItem !== 'function') {
+        return createDefaultBackgroundState();
+      }
+      const rawText = storage.getItem(BACKGROUND_STORAGE_KEY);
+      if (typeof rawText !== 'string' || rawText.trim() === '') {
+        return createDefaultBackgroundState();
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch (error) {
+        return createDefaultBackgroundState();
+      }
+      return normalizeBackgroundState(parsed);
+    } catch (error) {
+      return createDefaultBackgroundState();
+    }
+  }
+
+  function saveBackgroundState(storage, state) {
+    try {
+      if (!storage || typeof storage.setItem !== 'function') {
+        return false;
+      }
+      storage.setItem(BACKGROUND_STORAGE_KEY, JSON.stringify(normalizeBackgroundState(state)));
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /* 双键原子式写入：先扣费写 timeDemo.shop.v1，再写 timeDemo.backgrounds.v1；
+   * 第二步失败立即回滚 shop.v1 到扣费前快照，防止白嫖或扣币丢解锁。 */
+  function saveBackgroundPurchaseAtomic(storage, prevShopState, nextShopState, nextBgState) {
+    if (!storage || typeof storage.setItem !== 'function') {
+      return { ok: true, persisted: false };
+    }
+    if (!saveShopState(storage, nextShopState)) {
+      return { ok: false, reason: 'shop-save-failed' };
+    }
+    if (!saveBackgroundState(storage, nextBgState)) {
+      saveShopState(storage, prevShopState);
+      return { ok: false, reason: 'background-save-failed' };
+    }
+    return { ok: true, persisted: true };
+  }
+
   return Object.freeze({
     SHOP_STORAGE_KEY: SHOP_STORAGE_KEY,
     STORAGE_KEY: SHOP_STORAGE_KEY,
+    BACKGROUND_STORAGE_KEY: BACKGROUND_STORAGE_KEY,
     SCHEMA_VERSION: SCHEMA_VERSION,
+    BACKGROUND_SCHEMA_VERSION: BACKGROUND_SCHEMA_VERSION,
+    BACKGROUND_WEATHER_MODES: Object.freeze(BACKGROUND_WEATHER_MODES),
     SPECIAL_TREAT_CAP: SPECIAL_TREAT_CAP,
     COIN_CAP: COIN_CAP,
     createDefaultState: createDefaultState,
@@ -149,5 +259,10 @@
     serializeShopState: serializeShopState,
     loadShopState: loadShopState,
     saveShopState: saveShopState,
+    createDefaultBackgroundState: createDefaultBackgroundState,
+    normalizeBackgroundState: normalizeBackgroundState,
+    loadBackgroundState: loadBackgroundState,
+    saveBackgroundState: saveBackgroundState,
+    saveBackgroundPurchaseAtomic: saveBackgroundPurchaseAtomic,
   });
 });

@@ -123,6 +123,26 @@
     'royalBento',
   ]);
 
+  /* 限定场景目录（独立于特殊零食目录；金币扣费不扩展 timeDemo.shop.v1 结构） */
+  const BACKGROUND_CATALOG = Object.freeze({
+    skyHorizon: Object.freeze({
+      id: 'skyHorizon',
+      name: '晴雨观景台',
+      shortName: '晴雨观景台',
+      price: 120,
+      priceCoins: 120,
+      unlockSource: 'shop',
+      unlockLabel: '商店 · 120 金币',
+      badge: '永久解锁 · 120 金币',
+      tagline: '动态昼夜 · 天气流转',
+      desc:
+        '随真实时间平滑流转昼夜天色与晴雨飘雪，含晴雨风铃、暖光气象灯与檐下雨露盆栽 3 处小宠互动。',
+      weatherModes: Object.freeze(['auto', 'clear', 'cloudy', 'rain', 'snow']),
+    }),
+  });
+  const BACKGROUND_IDS = Object.freeze(['skyHorizon']);
+  const BACKGROUND_WEATHER_MODES = Object.freeze(['auto', 'clear', 'cloudy', 'rain', 'snow']);
+
   function isPlainObject(value) {
     return !!value && typeof value === 'object' && !Array.isArray(value);
   }
@@ -230,6 +250,32 @@
     return SPECIAL_TREAT_IDS.map(function (id) {
       return SPECIAL_TREATS[id];
     });
+  }
+
+  function getShopBackground(backgroundId) {
+    if (typeof backgroundId !== 'string' || !backgroundId) return null;
+    if (Object.prototype.hasOwnProperty.call(BACKGROUND_CATALOG, backgroundId)) {
+      return BACKGROUND_CATALOG[backgroundId];
+    }
+    return null;
+  }
+
+  function listShopBackgrounds() {
+    return BACKGROUND_IDS.map(function (id) {
+      return BACKGROUND_CATALOG[id];
+    });
+  }
+
+  function normalizeUnlockedBackgroundIds(value) {
+    const ids = [];
+    if (!Array.isArray(value)) return ids;
+    for (let i = 0; i < value.length; i += 1) {
+      const id = value[i];
+      if (typeof id === 'string' && BACKGROUND_IDS.indexOf(id) !== -1 && ids.indexOf(id) === -1) {
+        ids.push(id);
+      }
+    }
+    return ids;
   }
 
   function getSpecialTreatIds() {
@@ -522,6 +568,56 @@
     };
   }
 
+  /* 限定场景永久解锁扣费（纯函数）：
+   * - 仅从 shopState 扣 coins / 累加 totalSpent，返回的 state 仍严格保持 6 键结构；
+   * - 解锁列表由调用方独立持久化在 timeDemo.backgrounds.v1（unlockedIds），避免污染 shop.v1。 */
+  function buyBackground(state, backgroundId, unlockedIds) {
+    const safe = normalizeState(state);
+    const background = getShopBackground(backgroundId);
+    if (!background) {
+      return buildRejectedResult(state, safe, 'invalid-background', {
+        backgroundId: typeof backgroundId === 'string' ? backgroundId : null,
+      });
+    }
+    const owned = normalizeUnlockedBackgroundIds(unlockedIds);
+    if (owned.indexOf(background.id) !== -1) {
+      return buildRejectedResult(state, safe, 'already-owned', {
+        backgroundId: background.id,
+        backgroundName: background.name,
+        price: background.price,
+      });
+    }
+    if (safe.coins < background.price) {
+      return buildRejectedResult(state, safe, 'insufficient-coins', {
+        backgroundId: background.id,
+        backgroundName: background.name,
+        price: background.price,
+        shortfall: background.price - safe.coins,
+      });
+    }
+    const nextState = {
+      schemaVersion: safe.schemaVersion,
+      coins: safe.coins - background.price,
+      inventory: cloneInventory(safe.inventory),
+      totalEarned: safe.totalEarned,
+      totalSpent: Math.min(MAX_TOTAL_COUNTER, safe.totalSpent + background.price),
+      recentRewardTokens: safe.recentRewardTokens.slice(),
+    };
+    preserveRuntimeToken(nextState, state);
+    return {
+      ok: true,
+      reason: 'ok',
+      state: nextState,
+      backgroundId: background.id,
+      background: background,
+      backgroundName: background.name,
+      price: background.price,
+      coinsBefore: safe.coins,
+      coinsAfter: nextState.coins,
+      shortfall: 0,
+    };
+  }
+
   return Object.freeze({
     SHOP_SCHEMA_VERSION: SHOP_SCHEMA_VERSION,
     SHOP_STORAGE_KEY: SHOP_STORAGE_KEY,
@@ -534,11 +630,17 @@
     COIN_RULES: COIN_RULES,
     SPECIAL_TREATS: SPECIAL_TREATS,
     SPECIAL_TREAT_IDS: SPECIAL_TREAT_IDS,
+    BACKGROUND_CATALOG: BACKGROUND_CATALOG,
+    BACKGROUND_IDS: BACKGROUND_IDS,
+    BACKGROUND_WEATHER_MODES: BACKGROUND_WEATHER_MODES,
     createDefaultState: createDefaultState,
     normalizeState: normalizeState,
     serializeState: serializeState,
     getSpecialTreat: getSpecialTreat,
     listSpecialTreats: listSpecialTreats,
+    getShopBackground: getShopBackground,
+    listShopBackgrounds: listShopBackgrounds,
+    normalizeUnlockedBackgroundIds: normalizeUnlockedBackgroundIds,
     getSpecialTreatIds: getSpecialTreatIds,
     getSpecialSpeech: getSpecialSpeech,
     getCoins: getCoins,
@@ -548,5 +650,6 @@
     applyFocusCompletion: applyFocusCompletion,
     buySpecialTreat: buySpecialTreat,
     consumeSpecialTreat: consumeSpecialTreat,
+    buyBackground: buyBackground,
   });
 });

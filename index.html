@@ -476,7 +476,16 @@
         </div>
         <p class="shop-wallet-hint" id="shop-rule-hint">自然完成专注按时长赚金币 · 1 分钟 = 1 币，满 25 分钟 +5，满 50 分钟 +12</p>
       </div>
-      <div class="shop-grid" id="shop-grid" data-testid="shop-grid"></div>
+      <div class="shop-tabs" role="tablist" aria-label="商店分类">
+        <button type="button" class="shop-tab is-active" id="shop-tab-treats" data-testid="shop-tab-treats" role="tab" aria-selected="true" aria-controls="shop-pane-treats">特殊零食 (4)</button>
+        <button type="button" class="shop-tab" id="shop-tab-scenes" data-testid="shop-tab-scenes" role="tab" aria-selected="false" aria-controls="shop-pane-scenes" tabindex="-1">限定场景 (1)</button>
+      </div>
+      <div class="shop-pane" id="shop-pane-treats" role="tabpanel" aria-labelledby="shop-tab-treats">
+        <div class="shop-grid" id="shop-grid" data-testid="shop-grid"></div>
+      </div>
+      <div class="shop-pane" id="shop-pane-scenes" role="tabpanel" aria-labelledby="shop-tab-scenes" hidden>
+        <div class="shop-bg-grid" id="shop-bg-grid" data-testid="shop-bg-grid"></div>
+      </div>
     </section>
   </div>
 

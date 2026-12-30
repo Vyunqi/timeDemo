@@ -12,6 +12,7 @@
   const AudioFx = window.PomodoroAudio;
   const BG = window.PomodoroPetBackgrounds || null;
   const SceneAi = window.PomodoroPetSceneAi || null;
+  const Weather = Pixels && Pixels.WeatherEngine ? Pixels.WeatherEngine : null;
 
   if (!C || !Dpi || !Pixels) {
     try {
@@ -36,6 +37,7 @@
   const FRAME_CACHE_MAX =
     (Pixels && Pixels.FRAME_CACHE_LIMIT) || 512;
   const BACKGROUND_CACHE_MAX = 12;
+  const DYNAMIC_BG_INTERVAL_MS = 72; // 12–15fps 单离屏节流重绘（动态昼夜+天气背景）
   const DEFAULT_BACKGROUND_ID =
     BG && BG.DEFAULT_BACKGROUND_ID ? BG.DEFAULT_BACKGROUND_ID : 'creamDesk';
 
@@ -112,6 +114,14 @@
   let sceneAi = null;
   let frameCache = new Map();
   const backgroundCache = new Map();
+  let dynamicBackdropCanvas = null;
+  let dynamicBackdropCtx = null;
+  let dynamicBackdropWidth = 0;
+  let dynamicBackdropHeight = 0;
+  let dynamicBackdropAt = 0;
+  let unlockedBackgroundIds = [];
+  let backgroundWeatherMode = 'auto';
+  let weatherState = null;
   let canvasMetrics = null;
   let pixelScale = 2;
   let reducedMotion = false;
@@ -445,6 +455,7 @@
       SceneAi && sceneAi && typeof SceneAi.getPropAnim === 'function'
         ? SceneAi.getPropAnim(sceneAi)
         : null;
+    const currentWeather = ensureWeatherState();
     return {
       mode: stage.mode || 'focus',
       status: ui ? ui.status : 'idle',
@@ -458,11 +469,137 @@
       logicalHeight: CANVAS_HEIGHT,
       footRow: FOOT_ROW,
       propAnim: propAnim,
+      minutesOfDay: localMinutesOfDay(),
+      weatherWeights: currentWeather
+        ? currentWeather.weights
+        : { clear: 1, cloudy: 0, rain: 0, snow: 0 },
+      particleTime: currentWeather ? currentWeather.particleTime : 0,
     };
+  }
+
+  function localMinutesOfDay() {
+    const now = new Date();
+    return now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+  }
+
+  function isBackgroundAllowed(id) {
+    if (!BG || typeof BG.getBackground !== 'function') return true;
+    const bg = BG.getBackground(id);
+    if (!bg) return false;
+    if (bg.defaultUnlocked === true) return true;
+    return unlockedBackgroundIds.indexOf(bg.id) !== -1;
+  }
+
+  function effectiveBackgroundId(rawId) {
+    const id =
+      BG && typeof BG.normalizeBackgroundId === 'function'
+        ? BG.normalizeBackgroundId(rawId)
+        : rawId || DEFAULT_BACKGROUND_ID;
+    return isBackgroundAllowed(id) ? id : DEFAULT_BACKGROUND_ID;
+  }
+
+  function ensureWeatherState() {
+    if (!Weather) return null;
+    if (!weatherState) {
+      const initial = backgroundWeatherMode === 'auto' ? 'clear' : backgroundWeatherMode;
+      weatherState = Weather.createWeatherState(initial, {
+        durationSec: 8,
+        autoEnabled: backgroundWeatherMode === 'auto',
+        autoIntervalSec: 720,
+      });
+    }
+    return weatherState;
+  }
+
+  function snapWeatherToTarget() {
+    if (!weatherState || !Weather) return;
+    weatherState = Object.assign({}, weatherState, {
+      weights: Object.assign({}, weatherState.toWeights),
+      fromWeights: Object.assign({}, weatherState.toWeights),
+      elapsedSec: weatherState.durationSec,
+      transitioning: false,
+      particleTime: 0,
+    });
+  }
+
+  function applyWeatherMode(mode) {
+    if (!Weather) return;
+    const modes = Weather.WEATHER_TYPES
+      ? ['auto'].concat(Weather.WEATHER_TYPES)
+      : ['auto', 'clear', 'cloudy', 'rain', 'snow'];
+    const safe = modes.indexOf(mode) !== -1 ? mode : 'auto';
+    backgroundWeatherMode = safe;
+    const current = ensureWeatherState();
+    if (!current) return;
+    if (safe === 'auto') {
+      if (!current.autoEnabled) {
+        weatherState = Object.assign({}, current, { autoEnabled: true, autoCountdownSec: 12 });
+      }
+      return;
+    }
+    if (current.target === safe && !current.autoEnabled) return;
+    const next = Weather.setTargetWeather(current, safe, 8);
+    weatherState = Object.assign({}, next, { autoEnabled: false });
+    if (reducedMotion) snapWeatherToTarget();
+  }
+
+  function stepWeather(dtMs) {
+    if (!Weather || !weatherState) return;
+    const dt = typeof dtMs === 'number' && isFinite(dtMs) && dtMs > 0 ? dtMs / 1000 : 0;
+    if (dt <= 0) return;
+    weatherState = Weather.stepWeatherState(weatherState, dt, { reducedMotion: reducedMotion });
   }
 
   function clearBackgroundCache() {
     backgroundCache.clear();
+    dynamicBackdropCanvas = null;
+    dynamicBackdropCtx = null;
+    dynamicBackdropWidth = 0;
+    dynamicBackdropHeight = 0;
+    dynamicBackdropAt = 0;
+  }
+
+  /* 动态背景旁路：12 格 backgroundCache 会因 4fps time-bucket 反复重建；
+   * 改为 1 张复用离屏 Canvas（70–83ms ≈ 12–15fps 重绘），保持 hitRects/Region 完全静态。 */
+  function drawDynamicBackdrop(g, drawState) {
+    if (!BG) return false;
+    const bg = BG.getBackground(activeBackgroundId);
+    if (!bg || bg.kind === 'none') return false;
+    const targetW = CANVAS_WIDTH * pixelScale;
+    const targetH = CANVAS_HEIGHT * pixelScale;
+    const now =
+      typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now();
+    const needsInit =
+      !dynamicBackdropCanvas || dynamicBackdropWidth !== targetW || dynamicBackdropHeight !== targetH;
+    const due = drawState.reducedMotion || needsInit || now - dynamicBackdropAt >= DYNAMIC_BG_INTERVAL_MS;
+    if (!needsInit && !due && dynamicBackdropCanvas) {
+      g.drawImage(dynamicBackdropCanvas, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      return true;
+    }
+    try {
+      if (needsInit) {
+        dynamicBackdropCanvas = document.createElement('canvas');
+        dynamicBackdropCanvas.width = targetW;
+        dynamicBackdropCanvas.height = targetH;
+        dynamicBackdropCtx = dynamicBackdropCanvas.getContext('2d');
+        dynamicBackdropWidth = targetW;
+        dynamicBackdropHeight = targetH;
+      }
+      if (!dynamicBackdropCtx) return false;
+      const og = dynamicBackdropCtx;
+      og.setTransform(1, 0, 0, 1, 0, 0);
+      og.clearRect(0, 0, targetW, targetH);
+      og.imageSmoothingEnabled = false;
+      og.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
+      BG.drawBackgroundLayer(og, activeBackgroundId, 'backdrop', drawState);
+      dynamicBackdropAt = now;
+    } catch (error) {
+      return false;
+    }
+    g.drawImage(dynamicBackdropCanvas, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    return true;
   }
 
   function drawCachedBackdrop(g, drawState) {
@@ -545,7 +682,14 @@
     ctx.globalAlpha = 1;
     const drawState = getBackgroundDrawState();
     // 1) 后景层（静态/低频离屏缓存，位于阴影/宠物/配饰/零食之后方）
-    const drewBackdrop = drawCachedBackdrop(ctx, drawState);
+    const activeBg =
+      BG && activeBackgroundId !== 'none' && typeof BG.getBackground === 'function'
+        ? BG.getBackground(activeBackgroundId)
+        : null;
+    const isDynamicBg = !!(activeBg && activeBg.dynamic === true);
+    const drewBackdrop = isDynamicBg
+      ? drawDynamicBackdrop(ctx, drawState)
+      : drawCachedBackdrop(ctx, drawState);
     if (!drewBackdrop && BG && activeBackgroundId !== 'none') {
       // 缓存失败时退化为直接绘制，保证背景仍可见
       try {
@@ -731,7 +875,7 @@
   function applyPrefs(raw) {
     const previousBackgroundId = activeBackgroundId;
     prefs = normalizePrefs(Object.assign({}, prefs, raw && typeof raw === 'object' ? raw : {}));
-    activeBackgroundId = prefs.backgroundId;
+    activeBackgroundId = effectiveBackgroundId(prefs.backgroundId);
     if (activeBackgroundId !== previousBackgroundId) {
       clearBackgroundCache();
       applyBackgroundStageBounds(activeBackgroundId);
@@ -754,6 +898,16 @@
         showSpeech('已切换背景：' + bg.name + '~', 2000);
       } else if (bg && bg.kind === 'none') {
         showSpeech('切回纯净无背景啦，轻盈通透~', 2000);
+      }
+    } else if (
+      initialized &&
+      prefs.backgroundId !== activeBackgroundId &&
+      BG &&
+      typeof BG.getBackground === 'function'
+    ) {
+      const requested = BG.getBackground(prefs.backgroundId);
+      if (requested && requested.defaultUnlocked !== true) {
+        showSpeech('「' + requested.name + '」尚未解锁，先回到奶油迷你书桌~', 2400);
       }
     }
   }
@@ -956,6 +1110,27 @@
     const isInitial = prev === null;
     applyStageFromUi(ui);
     updateBodyAttrs(ui);
+
+    const bgInfo = raw.backgrounds && typeof raw.backgrounds === 'object' ? raw.backgrounds : null;
+    if (bgInfo) {
+      let accessChanged = false;
+      if (Array.isArray(bgInfo.unlockedIds)) {
+        const nextIds = bgInfo.unlockedIds.filter(function (id) {
+          return typeof id === 'string' && id;
+        });
+        if (nextIds.join(',') !== unlockedBackgroundIds.join(',')) {
+          unlockedBackgroundIds = nextIds;
+          accessChanged = true;
+        }
+      }
+      const nextWeatherMode = typeof bgInfo.weatherMode === 'string' ? bgInfo.weatherMode : 'auto';
+      if (nextWeatherMode !== backgroundWeatherMode) {
+        applyWeatherMode(nextWeatherMode);
+      }
+      if (accessChanged) {
+        applyPrefs(prefs);
+      }
+    }
 
     const completionToken =
       ui.completion && typeof ui.completion.lastToken === 'string' ? ui.completion.lastToken : '';
@@ -1661,6 +1836,7 @@
     lastTs = ts;
     if (!isFinite(dt) || dt < 0) dt = 16;
     stepStage(dt);
+    stepWeather(dt);
     updateLiveTime(false);
     render();
     maybeUpdateRegionsInLoop();
@@ -1714,6 +1890,7 @@
     }
     reducedMotion = next;
     if (stage) stage.reducedMotion = reducedMotion;
+    if (reducedMotion) snapWeatherToTarget();
     if (sceneAi && SceneAi) {
       SceneAi.cancelSceneAi(sceneAi);
       sceneAi.strollTimer = 2.2;

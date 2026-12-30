@@ -107,6 +107,8 @@
     return null;
   })();
 
+  const Weather = Pixels && Pixels.WeatherEngine ? Pixels.WeatherEngine : null;
+
   const COIN_PALETTE = Object.freeze({
     k: '#5A392B',
     g: '#F6C453',
@@ -131,6 +133,22 @@
   });
   const TOAST_DURATION_MS = 2200;
   const SPECIAL_FEED_DELAY_MS = 160;
+  const SCENE_BACKGROUND_ID = 'skyHorizon';
+  const SCENE_PREVIEW_INTERVAL_MS = 66; // ~15fps 轻节流实时缩略预览
+  const WEATHER_MODE_LABELS = Object.freeze({
+    auto: '自动流转',
+    clear: '晴',
+    cloudy: '云',
+    rain: '雨',
+    snow: '雪',
+  });
+  const WEATHER_MODE_NAMES = Object.freeze({
+    auto: '自动流转',
+    clear: '晴朗微风',
+    cloudy: '软云轻阴',
+    rain: '细雨绵绵',
+    snow: '安静飘雪',
+  });
 
   function buildNodeViewSnapshot(state, speciesId) {
     if (!Core) return null;
@@ -150,6 +168,23 @@
           effect: treat.effect,
         };
       }),
+      unlockedBackgrounds: [],
+      unlockedIds: [],
+      equippedWebBackgroundId: null,
+      weatherMode: 'auto',
+      backgroundCatalog: typeof Core.listShopBackgrounds === 'function'
+        ? Core.listShopBackgrounds().map(function (bg) {
+            return {
+              id: bg.id,
+              name: bg.name,
+              price: bg.price,
+              priceCoins: bg.priceCoins,
+              unlockSource: bg.unlockSource,
+              unlockLabel: bg.unlockLabel,
+              desc: bg.desc,
+            };
+          })
+        : [],
       cooldownRemainingMs: 0,
       open: false,
     };
@@ -286,6 +321,23 @@
   let pouchBarEl = null;
   let pouchListEl = null;
   let pouchBound = false;
+  let backgroundState = null;
+  let activeShopTab = 'treats';
+  let tabTreatsEl = null;
+  let tabScenesEl = null;
+  let paneTreatsEl = null;
+  let paneScenesEl = null;
+  let sceneGridEl = null;
+  let scenePaneBuilt = false;
+  let scenePreviewCanvas = null;
+  let scenePreviewCtx = null;
+  let scenePreviewRaf = null;
+  let scenePreviewLastTs = 0;
+  let previewWeather = null;
+  let sceneActionBtnEl = null;
+  let sceneRevertBtnEl = null;
+  let sceneBadgeEl = null;
+  let sceneWeatherButtons = [];
 
   function resolveStorage() {
     try {
@@ -390,17 +442,559 @@
 
   function dispatchShopChanged(result) {
     try {
+      const bgState = backgroundState || { unlockedIds: [], equippedWebBackgroundId: null, weatherMode: 'auto' };
+      const unlockedIds = Array.isArray(bgState.unlockedIds) ? bgState.unlockedIds.slice() : [];
       const detail = {
         coins: shopState.coins,
         inventory: Object.assign({}, shopState.inventory),
         totalSpecial: Core.getTotalSpecialCount(shopState),
         lastResult: result || null,
         at: Date.now(),
+        unlockedBackgrounds: unlockedIds.slice(),
+        unlockedIds: unlockedIds.slice(),
+        equippedWebBackgroundId: bgState.equippedWebBackgroundId || null,
+        weatherMode: bgState.weatherMode || 'auto',
       };
       document.dispatchEvent(new CustomEvent('shop:changed', { detail: detail }));
     } catch (error) {
       /* 忽略 */
     }
+  }
+
+  function dispatchBackgroundEvent(name, extra) {
+    try {
+      const bgState = backgroundState || { unlockedIds: [], equippedWebBackgroundId: null, weatherMode: 'auto' };
+      const unlockedIds = Array.isArray(bgState.unlockedIds) ? bgState.unlockedIds.slice() : [];
+      const detail = Object.assign(
+        {
+          backgroundId: null,
+          unlockedBackgrounds: unlockedIds.slice(),
+          unlockedIds: unlockedIds.slice(),
+          equippedWebBackgroundId: bgState.equippedWebBackgroundId || null,
+          weatherMode: bgState.weatherMode || 'auto',
+          at: Date.now(),
+        },
+        extra || {}
+      );
+      document.dispatchEvent(new CustomEvent(name, { detail: detail }));
+    } catch (error) {
+      /* 忽略 */
+    }
+  }
+
+  function ensureBackgroundState() {
+    if (backgroundState) return backgroundState;
+    if (Storage && typeof Storage.loadBackgroundState === 'function') {
+      backgroundState = Storage.loadBackgroundState(storage);
+    } else {
+      backgroundState = {
+        schemaVersion: 1,
+        unlockedIds: [],
+        unlockedBackgrounds: [],
+        equippedWebBackgroundId: null,
+        weatherMode: 'auto',
+      };
+    }
+    return backgroundState;
+  }
+
+  function minutesOfDayNow() {
+    const now = new Date();
+    return now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+  }
+
+  function ensurePreviewWeather() {
+    if (!Weather) return null;
+    if (!previewWeather) {
+      const mode = ensureBackgroundState().weatherMode || 'auto';
+      const initial = mode === 'auto' ? 'clear' : mode;
+      previewWeather = Weather.createWeatherState(initial, {
+        durationSec: 8,
+        autoEnabled: mode === 'auto',
+        autoIntervalSec: 720,
+      });
+    }
+    return previewWeather;
+  }
+
+  function applyPreviewWeatherMode(mode) {
+    if (!Weather) return;
+    const current = ensurePreviewWeather();
+    if (!current) return;
+    if (mode === 'auto') {
+      previewWeather = Object.assign({}, current, { autoEnabled: true, autoCountdownSec: 12 });
+      return;
+    }
+    const next = Weather.setTargetWeather(current, mode, 8);
+    if (isReducedMotionNow()) {
+      previewWeather = Object.assign({}, next, {
+        weights: Object.assign({}, next.toWeights),
+        fromWeights: Object.assign({}, next.toWeights),
+        elapsedSec: next.durationSec,
+        transitioning: false,
+        autoEnabled: false,
+      });
+    } else {
+      previewWeather = Object.assign({}, next, { autoEnabled: false });
+    }
+  }
+
+  function invokeNativeBackground(backgroundId) {
+    try {
+      const tauri = typeof window !== 'undefined' ? window.__TAURI__ : null;
+      const invoke = tauri && tauri.core && typeof tauri.core.invoke === 'function' ? tauri.core.invoke : null;
+      if (!invoke) return Promise.resolve(false);
+      const runInvoke = function () {
+        return Promise.resolve(invoke('shell_set_background', { backgroundId: backgroundId }))
+          .then(function () {
+            return true;
+          })
+          .catch(function () {
+            return false;
+          });
+      };
+      const adapter =
+        typeof window !== 'undefined' && window.PomodoroDesktopHostAdapter
+          ? window.PomodoroDesktopHostAdapter
+          : null;
+      const syncPromise =
+        adapter && typeof adapter.syncBackgroundMenu === 'function'
+          ? adapter.syncBackgroundMenu()
+          : null;
+      if (syncPromise && typeof syncPromise.then === 'function') {
+        return syncPromise.then(runInvoke, runInvoke);
+      }
+      return runInvoke();
+    } catch (error) {
+      return Promise.resolve(false);
+    }
+  }
+
+  function isScenePreviewVisible() {
+    return shopOpen && activeShopTab === 'scenes' && !!scenePreviewCanvas;
+  }
+
+  function renderScenePreviewFrame(force) {
+    if (!scenePreviewCanvas || !scenePreviewCtx || !Weather || !Core) return;
+    if (!isScenePreviewVisible()) return;
+    const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    if (!force && now - scenePreviewLastTs < SCENE_PREVIEW_INTERVAL_MS) return;
+    scenePreviewLastTs = now;
+    const weatherState = ensurePreviewWeather();
+    const weights = weatherState
+      ? weatherState.weights
+      : { clear: 1, cloudy: 0, rain: 0, snow: 0 };
+    const particleTime = weatherState ? weatherState.particleTime : 0;
+    const ctx = scenePreviewCtx;
+    const scale = scenePreviewCanvas.width / Weather.CANVAS_WIDTH;
+    try {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, scenePreviewCanvas.width, scenePreviewCanvas.height);
+      ctx.imageSmoothingEnabled = false;
+      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      const drawState = {
+        mode: 'focus',
+        reducedMotion: isReducedMotionNow(),
+        minutesOfDay: minutesOfDayNow(),
+        weatherWeights: weights,
+        particleTime: particleTime,
+        time: particleTime,
+        propAnim: null,
+      };
+      Weather.drawSkyHorizonBackdrop(ctx, drawState);
+      Weather.drawSkyHorizonForeground(ctx, drawState);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    } catch (error) {
+      /* 单帧预览异常不影响商店交互 */
+    }
+  }
+
+  function stopScenePreview() {
+    if (scenePreviewRaf !== null) {
+      window.cancelAnimationFrame(scenePreviewRaf);
+      scenePreviewRaf = null;
+    }
+    scenePreviewLastTs = 0;
+  }
+
+  function startScenePreview() {
+    if (scenePreviewRaf !== null) return;
+    if (!isScenePreviewVisible() || !Weather || !Core) return;
+    renderScenePreviewFrame(true);
+    if (isReducedMotionNow()) return;
+    const tick = function () {
+      scenePreviewRaf = null;
+      if (!isScenePreviewVisible()) return;
+      const current = ensurePreviewWeather();
+      if (current) {
+        previewWeather = Weather.stepWeatherState(current, 0.072, { reducedMotion: false });
+      }
+      renderScenePreviewFrame(false);
+      try {
+        scenePreviewRaf = window.requestAnimationFrame(tick);
+      } catch (error) {
+        scenePreviewRaf = null;
+      }
+    };
+    try {
+      scenePreviewRaf = window.requestAnimationFrame(tick);
+    } catch (error) {
+      scenePreviewRaf = null;
+    }
+  }
+
+  function switchShopTab(tab) {
+    const next = tab === 'scenes' ? 'scenes' : 'treats';
+    activeShopTab = next;
+    if (tabTreatsEl) {
+      tabTreatsEl.classList.toggle('is-active', next === 'treats');
+      tabTreatsEl.setAttribute('aria-selected', next === 'treats' ? 'true' : 'false');
+      tabTreatsEl.tabIndex = next === 'treats' ? 0 : -1;
+    }
+    if (tabScenesEl) {
+      tabScenesEl.classList.toggle('is-active', next === 'scenes');
+      tabScenesEl.setAttribute('aria-selected', next === 'scenes' ? 'true' : 'false');
+      tabScenesEl.tabIndex = next === 'scenes' ? 0 : -1;
+    }
+    if (paneTreatsEl) paneTreatsEl.hidden = next !== 'treats';
+    if (paneScenesEl) paneScenesEl.hidden = next !== 'scenes';
+    if (next === 'scenes') {
+      ensureScenePane();
+      refreshSceneUI();
+      if (shopOpen) startScenePreview();
+    } else {
+      stopScenePreview();
+    }
+  }
+
+  function ensureScenePane() {
+    if (scenePaneBuilt || !sceneGridEl || !Core) return;
+    const catalog = typeof Core.listShopBackgrounds === 'function' ? Core.listShopBackgrounds() : [];
+    sceneGridEl.innerHTML = catalog
+      .map(function (bg) {
+        const weatherButtons = (bg.weatherModes || ['auto', 'clear', 'cloudy', 'rain', 'snow'])
+          .map(function (mode) {
+            return (
+              '<button type="button" class="shop-weather-btn" data-shop-weather="' +
+              escapeHtml(mode) +
+              '" data-testid="shop-weather-' +
+              escapeHtml(mode) +
+              '" aria-pressed="false">' +
+              escapeHtml(WEATHER_MODE_LABELS[mode] || mode) +
+              '</button>'
+            );
+          })
+          .join('');
+        return (
+          '<article class="shop-card shop-bg-card" data-testid="shop-bg-card-' +
+          escapeHtml(bg.id) +
+          '">' +
+          '<div class="shop-bg-preview-wrap">' +
+          '<canvas class="shop-bg-preview" id="shop-bg-preview-' +
+          escapeHtml(bg.id) +
+          '" data-testid="shop-bg-preview-' +
+          escapeHtml(bg.id) +
+          '" width="232" height="72" aria-hidden="true"></canvas>' +
+          '</div>' +
+          '<div class="shop-bg-head">' +
+          '<h3 class="shop-card-name">' +
+          escapeHtml(bg.name) +
+          '</h3>' +
+          '<span class="shop-bg-badge" id="shop-bg-badge-' +
+          escapeHtml(bg.id) +
+          '" data-testid="shop-bg-badge-' +
+          escapeHtml(bg.id) +
+          '">' +
+          escapeHtml(bg.badge || bg.unlockLabel) +
+          '</span>' +
+          '</div>' +
+          '<div class="shop-card-tags">' +
+          '<span class="shop-tag is-bg">动态昼夜</span>' +
+          '<span class="shop-tag is-bg">平滑天气</span>' +
+          '<span class="shop-tag is-bg">永久解锁</span>' +
+          '</div>' +
+          '<p class="shop-card-desc">' +
+          escapeHtml(bg.desc) +
+          '</p>' +
+          '<div class="shop-bg-actions">' +
+          '<button type="button" class="shop-bg-action-btn" id="shop-bg-action-' +
+          escapeHtml(bg.id) +
+          '" data-testid="shop-bg-action-' +
+          escapeHtml(bg.id) +
+          '" data-shop-bg-action="' +
+          escapeHtml(bg.id) +
+          '">' +
+          escapeHtml(bg.badge || bg.unlockLabel) +
+          '</button>' +
+          '<button type="button" class="shop-bg-revert-btn" id="shop-bg-revert-' +
+          escapeHtml(bg.id) +
+          '" data-testid="shop-bg-revert-' +
+          escapeHtml(bg.id) +
+          '" data-shop-bg-revert="' +
+          escapeHtml(bg.id) +
+          '" hidden>切回奶油书桌</button>' +
+          '</div>' +
+          '<div class="shop-weather-row" role="group" aria-label="天气氛围">' +
+          '<span class="shop-weather-label">天气氛围</span>' +
+          '<div class="shop-weather-options">' +
+          weatherButtons +
+          '</div>' +
+          '</div>' +
+          '</article>'
+        );
+      })
+      .join('');
+    scenePreviewCanvas = document.getElementById('shop-bg-preview-' + SCENE_BACKGROUND_ID);
+    scenePreviewCtx =
+      scenePreviewCanvas && typeof scenePreviewCanvas.getContext === 'function'
+        ? scenePreviewCanvas.getContext('2d')
+        : null;
+    sceneActionBtnEl = document.getElementById('shop-bg-action-' + SCENE_BACKGROUND_ID);
+    sceneRevertBtnEl = document.getElementById('shop-bg-revert-' + SCENE_BACKGROUND_ID);
+    sceneBadgeEl = document.getElementById('shop-bg-badge-' + SCENE_BACKGROUND_ID);
+    sceneWeatherButtons = Array.prototype.slice.call(sceneGridEl.querySelectorAll('[data-shop-weather]'));
+    scenePaneBuilt = true;
+  }
+
+  function refreshSceneUI() {
+    if (!scenePaneBuilt || !Core) return;
+    const bg = typeof Core.getShopBackground === 'function' ? Core.getShopBackground(SCENE_BACKGROUND_ID) : null;
+    if (!bg) return;
+    const bgState = ensureBackgroundState();
+    const unlockedIds = Array.isArray(bgState.unlockedIds) ? bgState.unlockedIds : [];
+    const unlocked = unlockedIds.indexOf(bg.id) !== -1;
+    const applied = unlocked && bgState.equippedWebBackgroundId === bg.id;
+    const coins = Core.normalizeState(shopState).coins;
+    if (sceneBadgeEl) {
+      sceneBadgeEl.textContent = !unlocked
+        ? bg.badge || bg.unlockLabel
+        : applied
+          ? '已永久拥有 · 双端同步'
+          : '已永久拥有';
+    }
+    if (sceneActionBtnEl) {
+      sceneActionBtnEl.classList.remove('is-apply', 'is-active');
+      if (!unlocked) {
+        if (coins < bg.price) {
+          const diff = bg.price - coins;
+          sceneActionBtnEl.disabled = true;
+          sceneActionBtnEl.textContent = '还差 ' + diff + ' 金币';
+          sceneActionBtnEl.setAttribute(
+            'aria-label',
+            '「' + bg.name + '」需要 ' + bg.price + ' 金币，还差 ' + diff + ' 金币'
+          );
+        } else {
+          sceneActionBtnEl.disabled = false;
+          sceneActionBtnEl.textContent = bg.price + ' 金币解锁';
+          sceneActionBtnEl.setAttribute(
+            'aria-label',
+            '花费 ' + bg.price + ' 金币永久解锁「' + bg.name + '」并立即应用'
+          );
+        }
+      } else if (!applied) {
+        sceneActionBtnEl.disabled = false;
+        sceneActionBtnEl.classList.add('is-apply');
+        sceneActionBtnEl.textContent = '立即应用';
+        sceneActionBtnEl.setAttribute('aria-label', '立即应用「' + bg.name + '」到网页书桌与桌面小宠');
+      } else {
+        sceneActionBtnEl.disabled = false;
+        sceneActionBtnEl.classList.add('is-active');
+        sceneActionBtnEl.textContent = '使用中 ✓';
+        sceneActionBtnEl.setAttribute('aria-label', '「' + bg.name + '」使用中，点击可再次同步应用到双端');
+      }
+    }
+    if (sceneRevertBtnEl) sceneRevertBtnEl.hidden = !applied;
+    for (let i = 0; i < sceneWeatherButtons.length; i += 1) {
+      const btn = sceneWeatherButtons[i];
+      const mode = btn.getAttribute('data-shop-weather');
+      const active = unlocked && bgState.weatherMode === mode;
+      btn.disabled = !unlocked;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+  }
+
+  function persistScenePurchase(prevShopState, nextShopState, nextBgState) {
+    if (
+      !storage ||
+      !Storage ||
+      typeof Storage.saveShopState !== 'function' ||
+      typeof Storage.saveBackgroundState !== 'function'
+    ) {
+      return { ok: true, persisted: false };
+    }
+    if (typeof Storage.saveBackgroundPurchaseAtomic === 'function') {
+      try {
+        return Storage.saveBackgroundPurchaseAtomic(storage, prevShopState, nextShopState, nextBgState);
+      } catch (error) {
+        return { ok: false, persisted: false };
+      }
+    }
+    if (!Storage.saveShopState(storage, nextShopState)) {
+      return { ok: false, persisted: false };
+    }
+    if (!Storage.saveBackgroundState(storage, nextBgState)) {
+      Storage.saveShopState(storage, prevShopState);
+      return { ok: false, persisted: false };
+    }
+    return { ok: true, persisted: true };
+  }
+
+  function handleSceneAction(bgId) {
+    const bg = Core && typeof Core.getShopBackground === 'function' ? Core.getShopBackground(bgId) : null;
+    if (!bg) return { ok: false, reason: 'invalid-background' };
+    const bgState = ensureBackgroundState();
+    const unlockedIds = Array.isArray(bgState.unlockedIds) ? bgState.unlockedIds.slice() : [];
+    const unlocked = unlockedIds.indexOf(bg.id) !== -1;
+    if (!unlocked) {
+      const result = Core.buyBackground(shopState, bg.id, unlockedIds);
+      if (!result.ok) {
+        if (result.reason === 'insufficient-coins') {
+          const diff =
+            typeof result.shortfall === 'number'
+              ? result.shortfall
+              : Math.max(0, bg.price - Core.normalizeState(shopState).coins);
+          showToast('金币还差 ' + diff + ' 币，再完成一轮专注吧！');
+        } else if (result.reason === 'already-owned') {
+          showToast('「' + bg.name + '」已经永久解锁啦');
+        } else {
+          showToast('暂时无法解锁，请稍后再试');
+        }
+        renderWallet();
+        renderShopGrid();
+        refreshSceneUI();
+        return result;
+      }
+      const nextIds = unlockedIds.concat([bg.id]);
+      const nextBgState = {
+        schemaVersion: 1,
+        unlockedIds: nextIds,
+        unlockedBackgrounds: nextIds.slice(),
+        equippedWebBackgroundId: bg.id,
+        weatherMode: bgState.weatherMode || 'auto',
+      };
+      const persisted = persistScenePurchase(shopState, result.state, nextBgState);
+      if (!persisted.ok) {
+        showToast('保存失败，请检查存储空间后再试');
+        renderWallet();
+        renderShopGrid();
+        refreshSceneUI();
+        return { ok: false, reason: 'persist-failed', state: shopState };
+      }
+      shopState = result.state;
+      backgroundState = nextBgState;
+      renderWallet();
+      renderPouch();
+      renderShopGrid();
+      refreshSceneUI();
+      if (isScenePreviewVisible()) renderScenePreviewFrame(true);
+      if (isSoundOnFromToggle()) {
+        unlockAndPlay('playTreatFeedback', { variant: 'shopBuy' });
+      }
+      showToast('已永久解锁并应用「' + bg.name + '」！网页书桌与桌面小宠已同步');
+      announce('已永久解锁「' + bg.name + '」，当前金币 ' + shopState.coins);
+      dispatchShopChanged(result);
+      dispatchBackgroundEvent('background:unlocked', { backgroundId: bg.id });
+      dispatchBackgroundEvent('background:applied', { backgroundId: bg.id, source: 'shop' });
+      invokeNativeBackground(bg.id);
+      focusAfterRender('shop-bg-revert-' + bg.id, 'shop-bg-action-' + bg.id);
+      return result;
+    }
+    if (bgState.equippedWebBackgroundId !== bg.id) {
+      const nextBgState = Object.assign({}, bgState, {
+        unlockedIds: unlockedIds.slice(),
+        unlockedBackgrounds: unlockedIds.slice(),
+        equippedWebBackgroundId: bg.id,
+      });
+      if (
+        storage &&
+        Storage &&
+        typeof Storage.saveBackgroundState === 'function' &&
+        !Storage.saveBackgroundState(storage, nextBgState)
+      ) {
+        showToast('保存失败，请检查存储空间后再试');
+        return { ok: false, reason: 'persist-failed' };
+      }
+      backgroundState = nextBgState;
+      refreshSceneUI();
+      if (isScenePreviewVisible()) renderScenePreviewFrame(true);
+      showToast('已应用「' + bg.name + '」到网页书桌与桌面小宠');
+      announce('已应用「' + bg.name + '」');
+      dispatchBackgroundEvent('background:applied', { backgroundId: bg.id, source: 'shop' });
+      invokeNativeBackground(bg.id);
+      focusAfterRender('shop-bg-revert-' + bg.id, 'shop-bg-action-' + bg.id);
+      return { ok: true, reason: 'ok', applied: true, backgroundId: bg.id };
+    }
+    invokeNativeBackground(bg.id);
+    showToast('「' + bg.name + '」正在使用中，网页书桌与桌面小宠已同步');
+    return { ok: true, reason: 'already-applied', backgroundId: bg.id };
+  }
+
+  function handleSceneRevert(bgId) {
+    const bg = Core && typeof Core.getShopBackground === 'function' ? Core.getShopBackground(bgId) : null;
+    if (!bg) return { ok: false, reason: 'invalid-background' };
+    const bgState = ensureBackgroundState();
+    const unlockedIds = Array.isArray(bgState.unlockedIds) ? bgState.unlockedIds.slice() : [];
+    if (unlockedIds.indexOf(bg.id) === -1) return { ok: false, reason: 'not-owned' };
+    const nextBgState = Object.assign({}, bgState, {
+      unlockedIds: unlockedIds.slice(),
+      unlockedBackgrounds: unlockedIds.slice(),
+      equippedWebBackgroundId: null,
+    });
+    if (
+      storage &&
+      Storage &&
+      typeof Storage.saveBackgroundState === 'function' &&
+      !Storage.saveBackgroundState(storage, nextBgState)
+    ) {
+      showToast('保存失败，请检查存储空间后再试');
+      return { ok: false, reason: 'persist-failed' };
+    }
+    backgroundState = nextBgState;
+    refreshSceneUI();
+    if (isScenePreviewVisible()) renderScenePreviewFrame(true);
+    showToast('已切回「奶油迷你书桌」，晴雨观景台仍保持永久解锁');
+    announce('已切回奶油迷你书桌，' + bg.name + '保持永久解锁');
+    dispatchBackgroundEvent('background:applied', { backgroundId: null, source: 'shop' });
+    invokeNativeBackground('creamDesk');
+    focusAfterRender('shop-bg-action-' + bg.id);
+    return { ok: true, reason: 'ok' };
+  }
+
+  function handleSceneWeatherMode(mode) {
+    const bgState = ensureBackgroundState();
+    const unlockedIds = Array.isArray(bgState.unlockedIds) ? bgState.unlockedIds : [];
+    if (unlockedIds.indexOf(SCENE_BACKGROUND_ID) === -1) {
+      showToast('先解锁「晴雨观景台」再切换天气氛围吧');
+      return { ok: false, reason: 'not-owned' };
+    }
+    const modes = Core && Array.isArray(Core.BACKGROUND_WEATHER_MODES)
+      ? Core.BACKGROUND_WEATHER_MODES
+      : ['auto', 'clear', 'cloudy', 'rain', 'snow'];
+    const safeMode = modes.indexOf(mode) !== -1 ? mode : 'auto';
+    const nextBgState = Object.assign({}, bgState, {
+      unlockedIds: unlockedIds.slice(),
+      unlockedBackgrounds: unlockedIds.slice(),
+      weatherMode: safeMode,
+    });
+    if (
+      storage &&
+      Storage &&
+      typeof Storage.saveBackgroundState === 'function' &&
+      !Storage.saveBackgroundState(storage, nextBgState)
+    ) {
+      showToast('保存失败，请检查存储空间后再试');
+      return { ok: false, reason: 'persist-failed' };
+    }
+    backgroundState = nextBgState;
+    applyPreviewWeatherMode(safeMode);
+    refreshSceneUI();
+    if (isScenePreviewVisible()) renderScenePreviewFrame(true);
+    const label = WEATHER_MODE_NAMES[safeMode] || WEATHER_MODE_NAMES.auto;
+    showToast('天气氛围已切换为「' + label + '」');
+    announce('天气氛围已切换为' + label);
+    dispatchBackgroundEvent('background:weather', { weatherMode: safeMode });
+    return { ok: true, reason: 'ok', weatherMode: safeMode };
   }
 
   /* ======================================================================
@@ -414,6 +1008,7 @@
     if (openBtnEl) {
       openBtnEl.setAttribute('aria-label', '打开宠物零食商店，当前持有 ' + coins + ' 金币');
     }
+    refreshSceneUI();
   }
 
   function ensurePouchBar() {
@@ -729,6 +1324,8 @@
     renderWallet();
     renderPouch();
     renderShopGrid();
+    ensureScenePane();
+    refreshSceneUI();
     if (overlayEl) overlayEl.hidden = false;
     if (document.body && document.body.classList) {
       document.body.classList.add('shop-modal-open');
@@ -740,12 +1337,14 @@
         modalEl.focus();
       }
     }
+    if (activeShopTab === 'scenes') startScenePreview();
     return true;
   }
 
   function closeShop(shouldRestoreFocus) {
     if (!shopOpen) return false;
     shopOpen = false;
+    stopScenePreview();
     if (overlayEl) overlayEl.hidden = true;
     if (document.body && document.body.classList) {
       document.body.classList.remove('shop-modal-open');
@@ -1014,6 +1613,8 @@
   }
 
   function getView(speciesId) {
+    const bgState = ensureBackgroundState();
+    const unlockedIds = Array.isArray(bgState.unlockedIds) ? bgState.unlockedIds.slice() : [];
     const safe = Core.normalizeState(shopState);
     return {
       species: typeof speciesId === 'string' && speciesId ? speciesId : getSpeciesId(),
@@ -1030,6 +1631,24 @@
           effect: treat.effect,
         };
       }),
+      unlockedBackgrounds: unlockedIds.slice(),
+      unlockedIds: unlockedIds.slice(),
+      equippedWebBackgroundId: bgState.equippedWebBackgroundId || null,
+      weatherMode: bgState.weatherMode || 'auto',
+      backgroundCatalog:
+        typeof Core.listShopBackgrounds === 'function'
+          ? Core.listShopBackgrounds().map(function (bg) {
+              return {
+                id: bg.id,
+                name: bg.name,
+                price: bg.price,
+                priceCoins: bg.priceCoins,
+                unlockSource: bg.unlockSource,
+                unlockLabel: bg.unlockLabel,
+                desc: bg.desc,
+              };
+            })
+          : [],
       cooldownRemainingMs: getCooldownRemaining(),
       open: shopOpen,
     };
@@ -1075,6 +1694,64 @@
         }
       });
     }
+    if (tabTreatsEl) {
+      tabTreatsEl.addEventListener('click', function () {
+        switchShopTab('treats');
+      });
+    }
+    if (tabScenesEl) {
+      tabScenesEl.addEventListener('click', function () {
+        switchShopTab('scenes');
+      });
+    }
+    [tabTreatsEl, tabScenesEl].forEach(function (tabEl) {
+      if (!tabEl) return;
+      tabEl.addEventListener('keydown', function (event) {
+        if (!event) return;
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        const next =
+          event.key === 'Home'
+            ? 'treats'
+            : event.key === 'End'
+              ? 'scenes'
+              : tabEl === tabTreatsEl
+                ? 'scenes'
+                : 'treats';
+        switchShopTab(next);
+        const target = next === 'scenes' ? tabScenesEl : tabTreatsEl;
+        if (target && typeof target.focus === 'function') {
+          try {
+            target.focus({ preventScroll: true });
+          } catch (error) {
+            target.focus();
+          }
+        }
+      });
+    });
+    if (sceneGridEl) {
+      sceneGridEl.addEventListener('click', function (event) {
+        const target = event.target && event.target.closest ? event.target : null;
+        if (!target) return;
+        const actionBtn = target.closest('[data-shop-bg-action]');
+        if (actionBtn && !actionBtn.disabled) {
+          handleSceneAction(actionBtn.getAttribute('data-shop-bg-action'));
+          return;
+        }
+        const revertBtn = target.closest('[data-shop-bg-revert]');
+        if (revertBtn && !revertBtn.disabled) {
+          handleSceneRevert(revertBtn.getAttribute('data-shop-bg-revert'));
+          return;
+        }
+        const weatherBtn = target.closest('[data-shop-weather]');
+        if (weatherBtn && !weatherBtn.disabled) {
+          handleSceneWeatherMode(weatherBtn.getAttribute('data-shop-weather'));
+        }
+      });
+    }
     document.addEventListener('keydown', handleGlobalKeyDownCapture, true);
   }
 
@@ -1087,6 +1764,11 @@
     coinFlyEl = document.getElementById('shop-coin-fly');
     balanceEl = document.getElementById('shop-coin-balance');
     gridEl = document.getElementById('shop-grid');
+    tabTreatsEl = document.getElementById('shop-tab-treats');
+    tabScenesEl = document.getElementById('shop-tab-scenes');
+    paneTreatsEl = document.getElementById('shop-pane-treats');
+    paneScenesEl = document.getElementById('shop-pane-scenes');
+    sceneGridEl = document.getElementById('shop-bg-grid');
     closeBtnEl = document.getElementById('shop-close-btn');
     toastEl = document.getElementById('shop-toast');
     srStatusEl = document.getElementById('shop-sr-status');
@@ -1098,6 +1780,10 @@
       Storage && typeof Storage.loadShopState === 'function'
         ? Storage.loadShopState(storage)
         : Core.createDefaultState();
+    backgroundState =
+      Storage && typeof Storage.loadBackgroundState === 'function'
+        ? Storage.loadBackgroundState(storage)
+        : ensureBackgroundState();
 
     const hudIcon = document.getElementById('shop-hud-coin-icon');
     if (hudIcon) hudIcon.innerHTML = buildCoinSvg(16);
@@ -1110,9 +1796,12 @@
     bindPouchEvents();
     bindEvents();
     initialized = true;
+    ensureScenePane();
+    switchShopTab('treats');
     renderWallet();
     renderPouch();
     renderShopGrid();
+    refreshSceneUI();
     if (!pouchBarEl) {
       window.setTimeout(function () {
         if (ensurePouchBar()) {

@@ -5,15 +5,17 @@ const assert = require('node:assert/strict');
 const BG = require('../shared/pet-backgrounds.js');
 const C = require('../shared/contract.js');
 const Dpi = require('../shared/dpi-canvas.js');
+const ShopCore = require('../../src/shop-core.js');
 
 const MODES = ['focus', 'shortBreak', 'longBreak'];
 const HEX = /^#[0-9A-Fa-f]{6}$/;
-const SCENES = ['creamDesk', 'windowNook', 'starryBalcony', 'bambooGarden'];
+const SCENES = ['creamDesk', 'windowNook', 'starryBalcony', 'bambooGarden', 'skyHorizon'];
 const EXPECTED_PROPS = {
   creamDesk: ['deskLamp', 'teaCup', 'miniPlant'],
   windowNook: ['sunWindow', 'yarnBasket', 'succulent'],
   starryBalcony: ['warmLantern', 'moonRail', 'starJar'],
   bambooGarden: ['bambooGrove', 'teaPot', 'stoneLantern'],
+  skyHorizon: ['weatherChime', 'skyLantern', 'rainSaucerPlant'],
   none: [],
 };
 
@@ -114,7 +116,7 @@ function cloneDefinition(base) {
 
 /* -------------------- 1. 注册表结构、宽幅常量与扩展字段 -------------------- */
 
-test('pet-backgrounds: 116×36 宽幅 5 档注册表、12 个 props 与商店扩展元数据', () => {
+test('pet-backgrounds: 116×36 宽幅 6 档注册表（5 免费 + 1 商店限定）、15 个 props 与商店扩展元数据', () => {
   assert.deepEqual(BG.validateRegistry(), { ok: true, errors: [] });
   assert.equal(BG.SCHEMA_VERSION, 2);
   assert.equal(BG.CANVAS_WIDTH, 116);
@@ -126,7 +128,7 @@ test('pet-backgrounds: 116×36 宽幅 5 档注册表、12 个 props 与商店扩
   assert.equal(BG.DEFAULT_BACKGROUND_ID, 'creamDesk');
   assert.deepEqual(
     Array.from(BG.BACKGROUND_ORDER),
-    ['creamDesk', 'windowNook', 'starryBalcony', 'bambooGarden', 'none']
+    ['creamDesk', 'windowNook', 'starryBalcony', 'bambooGarden', 'none', 'skyHorizon']
   );
   assert.deepEqual(Array.from(BG.PROP_ANIM_KINDS), [
     'lampGlow',
@@ -152,10 +154,18 @@ test('pet-backgrounds: 116×36 宽幅 5 档注册表、12 个 props 与商店扩
     assert.ok(bg.name.trim().length > 0);
     assert.equal(typeof bg.subtitle, 'string');
     assert.ok(bg.tags.length >= 1);
-    assert.equal(bg.unlockSource, 'builtin');
-    assert.equal(bg.priceCoins, 0);
-    assert.equal(bg.unlockLabel, '');
-    assert.equal(bg.defaultUnlocked, true);
+    if (id === 'skyHorizon') {
+      assert.equal(bg.unlockSource, 'shop');
+      assert.equal(bg.priceCoins, 120);
+      assert.equal(bg.unlockLabel, '商店 · 120 金币');
+      assert.equal(bg.defaultUnlocked, false);
+      assert.equal(bg.dynamic, true);
+    } else {
+      assert.equal(bg.unlockSource, 'builtin');
+      assert.equal(bg.priceCoins, 0);
+      assert.equal(bg.unlockLabel, '');
+      assert.equal(bg.defaultUnlocked, true);
+    }
     assert.equal(bg.canvasSize.width, 116);
     assert.equal(bg.canvasSize.height, 36);
     assert.equal(bg.footRow, 28);
@@ -216,24 +226,32 @@ test('pet-backgrounds: 116×36 宽幅 5 档注册表、12 个 props 与商店扩
       assert.equal(typeof bg.drawForeground, 'function');
     }
   });
-  assert.equal(propTotal, 12);
+  assert.equal(propTotal, 15);
 });
 
-test('pet-backgrounds: listBackgrounds 返回可 JSON 序列化的纯目录（含 propCount 与商店字段）', () => {
+test('pet-backgrounds: listBackgrounds 返回可 JSON 序列化的纯目录（含 propCount 与商店字段与锁态）', () => {
   const list = BG.listBackgrounds();
-  assert.equal(list.length, 5);
+  assert.equal(list.length, 6);
   assert.deepEqual(
     list.map((bg) => bg.id),
-    ['creamDesk', 'windowNook', 'starryBalcony', 'bambooGarden', 'none']
+    ['creamDesk', 'windowNook', 'starryBalcony', 'bambooGarden', 'none', 'skyHorizon']
   );
   list.forEach((bg) => {
     assert.equal(typeof bg.id, 'string');
     assert.equal(typeof bg.name, 'string');
     assert.equal(typeof bg.subtitle, 'string');
-    assert.equal(bg.unlocked, true);
-    assert.equal(bg.defaultUnlocked, true);
-    assert.equal(bg.unlockSource, 'builtin');
-    assert.equal(bg.priceCoins, 0);
+    if (bg.id === 'skyHorizon') {
+      assert.equal(bg.unlocked, false);
+      assert.equal(bg.defaultUnlocked, false);
+      assert.equal(bg.unlockSource, 'shop');
+      assert.equal(bg.priceCoins, 120);
+      assert.equal(bg.unlockLabel, '商店 · 120 金币');
+    } else {
+      assert.equal(bg.unlocked, true);
+      assert.equal(bg.defaultUnlocked, true);
+      assert.equal(bg.unlockSource, 'builtin');
+      assert.equal(bg.priceCoins, 0);
+    }
     assert.equal(bg.propCount, bg.id === 'none' ? 0 : 3);
     assert.equal(bg.hitCount, bg.id === 'none' ? 0 : 5);
     assert.equal('drawBackdrop' in bg, false);
@@ -242,9 +260,17 @@ test('pet-backgrounds: listBackgrounds 返回可 JSON 序列化的纯目录（�
     assert.equal('props' in bg, false);
   });
   const roundtrip = JSON.parse(JSON.stringify(list));
-  assert.equal(roundtrip.length, 5);
+  assert.equal(roundtrip.length, 6);
   assert.equal(roundtrip[0].propCount, 3);
   assert.equal(BG.listBackgrounds({ unlockedOnly: true }).length, 5);
+  assert.equal(
+    BG.listBackgrounds({ unlockedIds: ['skyHorizon'] }).filter((bg) => bg.unlocked).length,
+    6
+  );
+  assert.equal(
+    BG.listBackgrounds({ unlockedIds: ['skyHorizon'], unlockedOnly: true }).length,
+    6
+  );
   list[0].name = 'tampered';
   assert.equal(BG.PET_BACKGROUNDS.creamDesk.name, '奶油迷你书桌');
 });
@@ -263,6 +289,12 @@ test('pet-backgrounds: 非法/未知 ID 回退默认 creamDesk，getProps 返回
   assert.equal(BG.getBackground('none').kind, 'none');
   assert.deepEqual(BG.getProps('none'), []);
   assert.deepEqual(BG.getProps('creamDesk').map((p) => p.id), ['deskLamp', 'teaCup', 'miniPlant']);
+  assert.deepEqual(BG.getProps('skyHorizon').map((p) => p.id), [
+    'weatherChime',
+    'skyLantern',
+    'rainSaucerPlant',
+  ]);
+  assert.equal(BG.getBackground('skyHorizon').name, '晴雨观景台');
   assert.equal(Object.isFrozen(BG.getProps('creamDesk')), true);
 });
 
@@ -327,7 +359,7 @@ test('pet-backgrounds: validateBackground 捕获宽幅/props/允许模式/纯黑
 
 /* -------------------- 2. 全部场景 × 三态 × 12 物件微动画像素扫描 -------------------- */
 
-test('pet-backgrounds: 5 档 × 3 态 × 12 物件微动画 0 越界、0 #000000、全在 hitRects 内', () => {
+test('pet-backgrounds: 6 档 × 3 态 × 15 物件微动画 0 越界、0 #000000、全在 hitRects 内', () => {
   let totalOps = 0;
   let propScans = 0;
   BG.BACKGROUND_ORDER.forEach((id) => {
@@ -366,11 +398,11 @@ test('pet-backgrounds: 5 档 × 3 态 × 12 物件微动画 0 越界、0 #000000
       }
     });
   });
-  assert.equal(propScans, 4 * 3 * 3 * 2, '4 场景 × 3 态 × 3 物件 × 2 相位 = 72 次动画扫描');
+  assert.equal(propScans, 5 * 3 * 3 * 2, '5 场景 × 3 态 × 3 物件 × 2 相位 = 90 次动画扫描');
   assert.ok(totalOps > 2000);
 });
 
-test('pet-backgrounds: 12 个物件微动画在 phase0/phase1 均产生可观察像素变化', () => {
+test('pet-backgrounds: 15 个物件微动画在 phase0/phase1 均产生可观察像素变化', () => {
   SCENES.forEach((id) => {
     const bg = BG.PET_BACKGROUNDS[id];
     bg.props.forEach((prop) => {
@@ -527,5 +559,87 @@ test('pet-backgrounds: 116×36 固定 CSS 布局、48px 宠与 3.5× 跑道契�
     assert.equal(p.footRow, 28);
     assert.ok(Math.abs(p.top + 28 * 2 - 76) < 1e-9, '脚底线 76 = 20 + 28*2');
     assert.equal(p.metrics.cssWidth / p.metrics.logicalWidth, 2);
+  });
+});
+
+/* -------------------- 4. 付费限定场景 skyHorizon：定价防漂移、锁态与动态像素门禁 -------------------- */
+
+test('pet-backgrounds: skyHorizon 定价 120 与商店目录防漂移、未解锁时不可选中', () => {
+  const bg = BG.PET_BACKGROUNDS.skyHorizon;
+  const catalog = ShopCore.getShopBackground('skyHorizon');
+  assert.ok(catalog, 'shop-core 目录缺少 skyHorizon');
+  assert.equal(catalog.price, 120);
+  assert.equal(catalog.priceCoins, bg.priceCoins, '商店价格与背景注册表必须同源');
+  assert.equal(catalog.name, bg.name, '商店名称与背景注册表必须一致');
+  assert.equal(bg.unlockLabel, '商店 · 120 金币');
+  assert.equal(bg.unlockSource, 'shop');
+  assert.equal(bg.defaultUnlocked, false);
+  assert.equal(bg.dynamic, true);
+
+  const locked = BG.listBackgrounds();
+  const paid = locked.find((entry) => entry.id === 'skyHorizon');
+  assert.equal(paid.unlocked, false);
+  assert.equal(paid.priceCoins, 120);
+  assert.equal(paid.unlockLabel, '商店 · 120 金币');
+  assert.equal(locked.filter((entry) => entry.unlocked).length, 5);
+
+  const unlocked = BG.listBackgrounds({ unlockedIds: ['skyHorizon'] });
+  const paidUnlocked = unlocked.find((entry) => entry.id === 'skyHorizon');
+  assert.equal(paidUnlocked.unlocked, true);
+  assert.equal(unlocked.every((entry) => entry.unlocked), true);
+
+  // 未解锁场景不因 unlockSource/priceCoins 缺失而破坏 registry 校验
+  assert.deepEqual(BG.validateRegistry(), { ok: true, errors: [] });
+});
+
+test('pet-backgrounds: skyHorizon 全天候 × 全天气 × 过渡态 0 纯黑 / 0 越界 / 全在 hitRects 内', () => {
+  const bg = BG.PET_BACKGROUNDS.skyHorizon;
+  const minutesCases = [0, 180, 330, 405, 510, 720, 930, 1095, 1185, 1290, 1439];
+  const weightsCases = [
+    { clear: 1, cloudy: 0, rain: 0, snow: 0 },
+    { clear: 0, cloudy: 1, rain: 0, snow: 0 },
+    { clear: 0, cloudy: 0, rain: 1, snow: 0 },
+    { clear: 0, cloudy: 0, rain: 0, snow: 1 },
+    { clear: 0.35, cloudy: 0.25, rain: 0.2, snow: 0.2 },
+    { clear: 0.5, cloudy: 0.1, rain: 0.4, snow: 0 },
+  ];
+  let scans = 0;
+  minutesCases.forEach((minutesOfDay) => {
+    weightsCases.forEach((weatherWeights) => {
+      ['backdrop', 'foreground'].forEach((layer) => {
+        const state = drawState('focus', {
+          reducedMotion: false,
+          time: 3.7,
+          particleTime: 3.7,
+          minutesOfDay,
+          weatherWeights,
+        });
+        const collected = collectOps('skyHorizon', layer, state);
+        assert.equal(collected.drawn, true);
+        assertOpsInsideHitRects(bg, 'skyHorizon.' + layer, collected.ops);
+        scans += 1;
+      });
+    });
+  });
+  assert.equal(scans, 11 * 6 * 2);
+});
+
+test('pet-backgrounds: skyHorizon reducedMotion 下与时间解耦，固定时刻/天气输出完全一致', () => {
+  const stateA = {
+    mode: 'focus',
+    status: 'running',
+    reducedMotion: true,
+    time: 0,
+    particleTime: 0,
+    minutesOfDay: 1095,
+    weatherWeights: { clear: 0.2, cloudy: 0.2, rain: 0.4, snow: 0.2 },
+    species: 'cat',
+    propAnim: { propId: 'skyLantern', kind: 'starTwinkle', elapsed: 0.3, duration: 2.5 },
+  };
+  const stateB = Object.assign({}, stateA, { time: 37.125, particleTime: 37.125 });
+  ['backdrop', 'foreground'].forEach((layer) => {
+    const a = collectOps('skyHorizon', layer, stateA);
+    const b = collectOps('skyHorizon', layer, stateB);
+    assert.deepEqual(a.ops, b.ops, 'skyHorizon.' + layer + ' reducedMotion 必须确定性静态');
   });
 });

@@ -79,6 +79,9 @@
     return null;
   })();
 
+  const Weather = Pixels && Pixels.WeatherEngine ? Pixels.WeatherEngine : null;
+  const BACKGROUND_STORAGE_KEY = 'timeDemo.backgrounds.v1';
+
   /* ======================================================================
      像素头像 / 精灵渲染辅助（纯内联像素 SVG + 整数倍 Canvas）
      ====================================================================== */
@@ -217,6 +220,21 @@
   let reducedMotionQuery = null;
   let resizeObserver = null;
   const frameCache = new Map();
+  let webBackgroundState = {
+    schemaVersion: 1,
+    unlockedIds: [],
+    equippedWebBackgroundId: null,
+    weatherMode: 'auto',
+  };
+  let webDynamicActive = false;
+  let webWeatherState = null;
+  let webDynamicClockTimer = null;
+  let webDynamicDeskCanvas = null;
+  let webDynamicDeskCtx = null;
+  let webDynamicDeskW = 0;
+  let webDynamicDeskH = 0;
+  let webDynamicDeskAt = 0;
+  let webDynamicDeskEnv = null;
 
   /* V2 玩法运行态 */
   let playState = null;
@@ -1175,6 +1193,31 @@
     }
   }
 
+  function drawStaticWebDesk(ctx, width, theme) {
+    /* 1. 墙面与柔和窗光 */
+    ctx.fillStyle = theme.wall;
+    ctx.fillRect(0, 0, width, 28);
+    ctx.fillStyle = theme.win;
+    ctx.fillRect(10, 3, 20, 14);
+    ctx.fillStyle = theme.mullion;
+    ctx.fillRect(10, 3, 20, 1);
+    ctx.fillRect(10, 16, 20, 1);
+    ctx.fillRect(10, 3, 1, 14);
+    ctx.fillRect(29, 3, 1, 14);
+    ctx.fillRect(19, 3, 2, 14);
+    ctx.fillRect(10, 9, 20, 1);
+    ctx.fillStyle = theme.lampGlow;
+    ctx.fillRect(32, 6, 12, 10);
+
+    /* 2. 桌沿 / 草坪底面 */
+    ctx.fillStyle = theme.desk;
+    ctx.fillRect(0, 28, width, 8);
+    ctx.fillStyle = theme.edge;
+    ctx.fillRect(0, 28, width, 1);
+    ctx.fillStyle = theme.shine;
+    ctx.fillRect(0, 29, width, 1);
+  }
+
   function drawShadow(ctx, state) {
     const jumping = state.y < Pixels.PET_GROUND_Y - 1;
     const width = jumping ? 10 : 14;
@@ -1366,6 +1409,197 @@
     ctx.globalAlpha = 1;
   }
 
+  function minutesOfDayForWeb() {
+    const now = new Date();
+    return now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+  }
+
+  function readWebBackgroundState() {
+    try {
+      const ShopStorage =
+        typeof globalThis !== 'undefined' ? globalThis.PomodoroShopStorage : null;
+      if (ShopStorage && typeof ShopStorage.loadBackgroundState === 'function') {
+        const loaded = ShopStorage.loadBackgroundState(storage);
+        if (loaded && typeof loaded === 'object') return loaded;
+      }
+    } catch (error) {
+      /* 忽略，回退本地读取 */
+    }
+    try {
+      if (storage && typeof storage.getItem === 'function') {
+        const raw = storage.getItem(BACKGROUND_STORAGE_KEY);
+        if (typeof raw === 'string' && raw.trim() !== '') {
+          const parsed = JSON.parse(raw);
+          const rawIds = Array.isArray(parsed.unlockedIds)
+            ? parsed.unlockedIds
+            : Array.isArray(parsed.unlockedBackgrounds)
+              ? parsed.unlockedBackgrounds
+              : [];
+          const unlockedIds = rawIds.filter(function (id) {
+            return id === 'skyHorizon';
+          });
+          const equipped =
+            typeof parsed.equippedWebBackgroundId === 'string' &&
+            unlockedIds.indexOf(parsed.equippedWebBackgroundId) !== -1
+              ? parsed.equippedWebBackgroundId
+              : null;
+          const modes = ['auto', 'clear', 'cloudy', 'rain', 'snow'];
+          return {
+            schemaVersion: 1,
+            unlockedIds: unlockedIds,
+            unlockedBackgrounds: unlockedIds.slice(),
+            equippedWebBackgroundId: equipped,
+            weatherMode: modes.indexOf(parsed.weatherMode) !== -1 ? parsed.weatherMode : 'auto',
+          };
+        }
+      }
+    } catch (error) {
+      /* 忽略坏存储 */
+    }
+    return {
+      schemaVersion: 1,
+      unlockedIds: [],
+      unlockedBackgrounds: [],
+      equippedWebBackgroundId: null,
+      weatherMode: 'auto',
+    };
+  }
+
+  function snapWebWeatherToTarget(state) {
+    if (!state || !Weather) return state;
+    return Object.assign({}, state, {
+      weights: Object.assign({}, state.toWeights),
+      fromWeights: Object.assign({}, state.toWeights),
+      elapsedSec: state.durationSec,
+      transitioning: false,
+      particleTime: 0,
+    });
+  }
+
+  function syncWebDynamicClock() {
+    if (webDynamicClockTimer !== null) {
+      window.clearInterval(webDynamicClockTimer);
+      webDynamicClockTimer = null;
+    }
+    if (!reducedMotion || !webDynamicActive) return;
+    try {
+      webDynamicClockTimer = window.setInterval(function () {
+        if (initialized && reducedMotion && webDynamicActive) requestRender();
+      }, 30000);
+    } catch (error) {
+      webDynamicClockTimer = null;
+    }
+  }
+
+  function syncWebBackgroundState(forceSnap) {
+    if (!Weather) {
+      webDynamicActive = false;
+      return;
+    }
+    const wasActive = webDynamicActive;
+    const next = readWebBackgroundState();
+    webBackgroundState = next;
+    const unlockedIds = Array.isArray(next.unlockedIds) ? next.unlockedIds : [];
+    webDynamicActive =
+      next.equippedWebBackgroundId === 'skyHorizon' && unlockedIds.indexOf('skyHorizon') !== -1;
+    if (webDynamicActive !== wasActive) resetWebDynamicDeskCache();
+    const mode = next.weatherMode || 'auto';
+    if (!webWeatherState) {
+      const initial = mode === 'auto' ? 'clear' : mode;
+      const created = Weather.createWeatherState(initial, {
+        durationSec: 8,
+        autoEnabled: mode === 'auto',
+        autoIntervalSec: 720,
+      });
+      webWeatherState = mode !== 'auto' && (forceSnap || reducedMotion) ? snapWebWeatherToTarget(created) : created;
+    } else if (mode === 'auto') {
+      if (!webWeatherState.autoEnabled) {
+        webWeatherState = Object.assign({}, webWeatherState, {
+          autoEnabled: true,
+          autoCountdownSec: 12,
+        });
+      }
+    } else {
+      const changed = webWeatherState.target !== mode || webWeatherState.autoEnabled;
+      if (changed) {
+        const nextState = Weather.setTargetWeather(webWeatherState, mode, 8);
+        if (forceSnap || reducedMotion) {
+          webWeatherState = Object.assign({}, snapWebWeatherToTarget(nextState), { autoEnabled: false });
+        } else {
+          webWeatherState = Object.assign({}, nextState, { autoEnabled: false });
+        }
+      }
+    }
+    syncWebDynamicClock();
+  }
+
+  function stepWebWeather(dtMs) {
+    if (!Weather || !webWeatherState) return;
+    if (!(typeof dtMs === 'number' && isFinite(dtMs) && dtMs > 0)) return;
+    webWeatherState = Weather.stepWeatherState(webWeatherState, dtMs / 1000, {
+      reducedMotion: reducedMotion,
+    });
+  }
+
+  function resetWebDynamicDeskCache() {
+    webDynamicDeskCanvas = null;
+    webDynamicDeskCtx = null;
+    webDynamicDeskW = 0;
+    webDynamicDeskH = 0;
+    webDynamicDeskAt = 0;
+    webDynamicDeskEnv = null;
+  }
+
+  /* 网页主窗动态书桌：单张复用离屏 Canvas + 12–15fps 轻节流（宠物/配饰等仍 60fps 顺滑） */
+  function drawWebDynamicDeskThrottled(ctx, width) {
+    if (!Weather) return null;
+    const targetW = Math.max(1, Math.round(width * pixelScale));
+    const targetH = Math.max(1, Math.round(36 * pixelScale));
+    const now =
+      typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now();
+    const needsInit =
+      !webDynamicDeskCanvas || webDynamicDeskW !== targetW || webDynamicDeskH !== targetH;
+    const due = reducedMotion || needsInit || now - webDynamicDeskAt >= 72;
+    if (!needsInit && !due && webDynamicDeskCanvas && webDynamicDeskEnv) {
+      ctx.drawImage(webDynamicDeskCanvas, 0, 0, width, 36);
+      return webDynamicDeskEnv;
+    }
+    try {
+      if (needsInit) {
+        webDynamicDeskCanvas = document.createElement('canvas');
+        webDynamicDeskCanvas.width = targetW;
+        webDynamicDeskCanvas.height = targetH;
+        webDynamicDeskCtx = webDynamicDeskCanvas.getContext('2d');
+        webDynamicDeskW = targetW;
+        webDynamicDeskH = targetH;
+      }
+      if (!webDynamicDeskCtx) return null;
+      const weights = webWeatherState
+        ? webWeatherState.weights
+        : { clear: 1, cloudy: 0, rain: 0, snow: 0 };
+      const off = webDynamicDeskCtx;
+      off.setTransform(1, 0, 0, 1, 0, 0);
+      off.clearRect(0, 0, targetW, targetH);
+      off.imageSmoothingEnabled = false;
+      off.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
+      const env = Weather.drawWebDynamicDesk(off, width, {
+        reducedMotion: reducedMotion,
+        minutesOfDay: minutesOfDayForWeb(),
+        weatherWeights: weights,
+        particleTime: webWeatherState ? webWeatherState.particleTime : 0,
+      });
+      webDynamicDeskEnv = env;
+      webDynamicDeskAt = now;
+    } catch (error) {
+      webDynamicDeskEnv = null;
+      return null;
+    }
+    ctx.drawImage(webDynamicDeskCanvas, 0, 0, width, 36);
+    return webDynamicDeskEnv;
+  }
+
   function renderStage() {
     if (!canvasEl || !canvasCtx || !stageState || !Pixels) return;
     if (!canvasEl.width || !canvasEl.height || needsResize) {
@@ -1381,31 +1615,31 @@
     ctx.imageSmoothingEnabled = false;
     ctx.globalAlpha = 1;
 
-    /* 1. 墙面与柔和窗光 */
-    ctx.fillStyle = theme.wall;
-    ctx.fillRect(0, 0, width, 28);
-    ctx.fillStyle = theme.win;
-    ctx.fillRect(10, 3, 20, 14);
-    ctx.fillStyle = theme.mullion;
-    ctx.fillRect(10, 3, 20, 1);
-    ctx.fillRect(10, 16, 20, 1);
-    ctx.fillRect(10, 3, 1, 14);
-    ctx.fillRect(29, 3, 1, 14);
-    ctx.fillRect(19, 3, 2, 14);
-    ctx.fillRect(10, 9, 20, 1);
-    ctx.fillStyle = theme.lampGlow;
-    ctx.fillRect(32, 6, 12, 10);
+    const useDynamicDesk = !!(Weather && webDynamicActive);
+    let dynamicEnv = null;
+    let decorTheme = theme;
+    if (useDynamicDesk) {
+      dynamicEnv = drawWebDynamicDeskThrottled(ctx, width);
+      if (dynamicEnv && dynamicEnv.colors) {
+        decorTheme = {
+          leaf: dynamicEnv.colors.leaf,
+          pot: dynamicEnv.colors.pot,
+          potRim: dynamicEnv.colors.outline,
+          book1: '#D96B59',
+          book2: '#F2C572',
+          page: '#FFFDF8',
+          edge: dynamicEnv.colors.deckEdge,
+        };
+      } else {
+        /* 动态皮肤异常时回退既有静态书桌，保证舞台永不为空 */
+        drawStaticWebDesk(ctx, width, theme);
+      }
+    } else {
+      drawStaticWebDesk(ctx, width, theme);
+    }
 
-    /* 2. 桌沿 / 草坪底面 */
-    ctx.fillStyle = theme.desk;
-    ctx.fillRect(0, 28, width, 8);
-    ctx.fillStyle = theme.edge;
-    ctx.fillRect(0, 28, width, 1);
-    ctx.fillStyle = theme.shine;
-    ctx.fillRect(0, 29, width, 1);
-
-    /* 3-4. 固定小摆件与专注小书 */
-    drawDeskDecor(ctx, width, theme, stageState, stageOffset, currentFocusCount);
+    /* 3-4. 固定小摆件与专注小书（动态模式下使用昼夜同调色板） */
+    drawDeskDecor(ctx, width, decorTheme, stageState, stageOffset, currentFocusCount);
 
     /* 5. 接地投影 */
     drawShadow(ctx, stageState);
@@ -1467,6 +1701,7 @@
     lastTs = timestamp;
     if (!isFinite(dt) || dt < 0) dt = 16;
     if (dt > 200) dt = 200;
+    if (webDynamicActive) stepWebWeather(dt);
     if (stageState && Pixels) {
       syncPlayEnvironment();
       /* 拆分补帧：stepPixelStage 单步上限 50ms，低帧率下仍按真实时间推进 */
@@ -1565,6 +1800,10 @@
     if (stageState) {
       stageState.reducedMotion = reducedMotion;
     }
+    if (reducedMotion && webWeatherState) {
+      webWeatherState = snapWebWeatherToTarget(webWeatherState);
+    }
+    syncWebDynamicClock();
     if (reducedMotion) {
       stopLoop();
       if (stageState && Pixels) {
@@ -2824,11 +3063,24 @@
     syncFocusCountFromBond();
 
     setupReducedMotion();
+    syncWebBackgroundState(true);
 
     buildStageMarkup();
     buildPickerMarkup();
     buildSettingsMarkup();
     bindEvents();
+    document.addEventListener('background:applied', function () {
+      syncWebBackgroundState(false);
+      requestRender();
+    });
+    document.addEventListener('background:weather', function () {
+      syncWebBackgroundState(false);
+      requestRender();
+    });
+    document.addEventListener('shop:changed', function () {
+      syncWebBackgroundState(false);
+      requestRender();
+    });
 
     const bodyState = readBodyState();
     if (Pixels && typeof Pixels.createPixelStageState === 'function') {

@@ -1670,7 +1670,7 @@ test('pet-play: 集成契约（index/sw 新文件顺序、桥接 getPlaySnapshot
   assert.ok(playScript > pixelsScript && playScript < viewScript);
   assert.ok(html.indexOf('src="./src/pet-play.js"') > 0);
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.match(sw, /const CACHE_NAME = 'timedemo-shell-v7';/);
+  assert.match(sw, /const CACHE_NAME = 'timedemo-shell-v8';/);
   assert.ok(sw.includes("'./pet-play.css'"));
   assert.ok(sw.includes("'./src/pet-play.js'"));
   const petViewSrc = fs.readFileSync(path.join(ROOT, 'src/pet-view.js'), 'utf8');

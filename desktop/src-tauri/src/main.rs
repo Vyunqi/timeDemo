@@ -457,6 +457,7 @@ fn main() {
             tray::shell_toggle_pet,
             tray::shell_runtime_state,
             tray::shell_update_menu_state,
+            tray::shell_set_background,
             tray::pet_show_context_menu,
         ])
         .setup(move |app| {

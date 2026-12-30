@@ -290,7 +290,7 @@ function pixelHex(decoded, x, y) {
 
 test('sw.js 全相对路径预缓存、版本化缓存、离线回退与通知点击唤醒', () => {
   const source = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.match(source, /const CACHE_NAME = 'timedemo-shell-v7';/);
+  assert.match(source, /const CACHE_NAME = 'timedemo-shell-v8';/);
   assert.match(source, /notificationclick/);
   assert.match(source, /clients\.claim\(\)/);
   assert.match(source, /timedemo-shell-/);
@@ -1127,7 +1127,7 @@ test('desktop-download: index.html/pwa.css/sw.js/README 的 DOM 契约、19 脚�
   assert.ok(!/#[0-9a-fA-F]{6}(?![0-9a-fA-F])/.test(newCss.replace('#FFFFFF', '')), '新增样式不得引入新色板（仅允许既有 hover 白字）');
 
   // 缓存版本与桌面壳文档同步
-  assert.match(sw, /const CACHE_NAME = 'timedemo-shell-v7';/);
+  assert.match(sw, /const CACHE_NAME = 'timedemo-shell-v8';/);
   assert.ok(readme.includes('.github/workflows/release-desktop.yml'));
   assert.ok(readme.includes('timeDemo-<tag>-windows-x64-portable.exe'));
   assert.ok(readme.includes('timeDemo-<tag>-windows-x64-setup.exe'));

@@ -50,6 +50,7 @@
     'starryBalcony',
     'bambooGarden',
     'none',
+    'skyHorizon',
   ]);
 
   function freezeProps(list) {
@@ -157,6 +158,78 @@
     Object.freeze({ x: 2, y: 28, w: 112, h: 6 }),
     Object.freeze({ x: 7, y: 34, w: 102, h: 2 }),
   ]);
+
+  /* 晴雨观景台（付费限定动态场景）：5 块 100% 静态阶梯 hitRects，外围四角保持透明穿透 */
+  const SKY_HORIZON_RECTS = Object.freeze([
+    Object.freeze({ x: 22, y: 2, w: 72, h: 4 }),
+    Object.freeze({ x: 12, y: 6, w: 92, h: 5 }),
+    Object.freeze({ x: 5, y: 11, w: 106, h: 17 }),
+    Object.freeze({ x: 2, y: 28, w: 112, h: 6 }),
+    Object.freeze({ x: 6, y: 34, w: 104, h: 2 }),
+  ]);
+
+  const SKY_HORIZON_PROPS = Object.freeze([
+    Object.freeze({
+      id: 'weatherChime', name: '晴雨风铃', x: 8, y: 11, width: 12, height: 16,
+      standX: 20, facing: -1, poses: ['peekL', 'petHappy'], emote: 'note',
+      lines: ['叮铃铃~拨动晴雨风铃，听风声和云朵唱歌~'],
+      durationSec: 2.6, propAnimKind: 'lanternSway', allowedModes: ['idle', 'shortBreak'],
+      cooldownSec: 16, weight: 1, clickable: true,
+    }),
+    Object.freeze({
+      id: 'skyLantern', name: '暖光气象灯', x: 62, y: 12, width: 22, height: 15,
+      standX: 46, facing: 1, poses: ['sit', 'peekR'], emote: 'star',
+      lines: ['靠在观景木栏边看天色流转，暖灯亮得好温柔~'],
+      durationSec: 2.8, propAnimKind: 'starTwinkle', allowedModes: ['idle', 'shortBreak'],
+      cooldownSec: 16, weight: 1, clickable: true,
+    }),
+    Object.freeze({
+      id: 'rainSaucerPlant', name: '檐下雨露盆栽', x: 94, y: 13, width: 14, height: 15,
+      standX: 72, facing: 1, poses: ['peekR', 'petHappy'], emote: 'heart',
+      lines: ['轻轻碰了碰檐下小盆栽，接住一颗亮晶晶的小露珠~'],
+      durationSec: 2.5, propAnimKind: 'plantWiggle', allowedModes: ['idle', 'shortBreak'],
+      cooldownSec: 16, weight: 1, clickable: true,
+    }),
+  ]);
+
+  /* 动态场景的静态锚定色板（供 validateBackground 结构与纯黑校验；实际绘制由昼夜/天气引擎逐帧插值） */
+  const SKY_HORIZON_PALETTE = Object.freeze({
+    focus: Object.freeze({
+      outline: '#5A392B', skyTop: '#72BCEB', skyMid: '#A8DCF8', skyLow: '#E5F7FF',
+      cloudLit: '#FFFFFF', woodMid: '#E3B68D', deckTop: '#ECC59F', leaf: '#62B370', pot: '#D17F5A',
+    }),
+    shortBreak: Object.freeze({
+      outline: '#3D4C63', skyTop: '#3C4678', skyMid: '#6A6596', skyLow: '#B88296',
+      cloudLit: '#B893A8', woodMid: '#825B4A', deckTop: '#8E6753', leaf: '#52856C', pot: '#AB674E',
+    }),
+    longBreak: Object.freeze({
+      outline: '#2A2F48', skyTop: '#212A48', skyMid: '#2D395E', skyLow: '#3F4E7A',
+      cloudLit: '#5A6C96', woodMid: '#725140', deckTop: '#7B5946', leaf: '#4E7D68', pot: '#9C624A',
+    }),
+  });
+
+  function getWeatherEngine() {
+    try {
+      if (
+        typeof globalThis !== 'undefined' &&
+        globalThis.PomodoroPetPixels &&
+        globalThis.PomodoroPetPixels.WeatherEngine
+      ) {
+        return globalThis.PomodoroPetPixels.WeatherEngine;
+      }
+    } catch (error) {
+      /* 忽略 */
+    }
+    if (typeof require === 'function') {
+      try {
+        const pixels = require('../../src/pet-pixels.js');
+        if (pixels && pixels.WeatherEngine) return pixels.WeatherEngine;
+      } catch (error) {
+        /* 忽略 */
+      }
+    }
+    return null;
+  }
 
   const PET_BACKGROUNDS = Object.freeze({
     /* 1. 奶油迷你书桌（116×36，默认） */
@@ -683,6 +756,42 @@
       }),
       drawBackdrop: null,
       drawForeground: null,
+    }),
+
+    /* 6. 晴雨观景台（商店 120 金币永久解锁 · 动态昼夜与天气平滑渐变，116×36） */
+    skyHorizon: Object.freeze({
+      id: 'skyHorizon',
+      name: '晴雨观景台',
+      subtitle: '实时昼夜流转 · 风铃/气象灯/雨露盆栽',
+      kind: 'scene',
+      dynamic: true,
+      tags: Object.freeze(['weather', 'day-night', 'premium']),
+      unlockSource: 'shop',
+      priceCoins: 120,
+      unlockLabel: '商店 · 120 金币',
+      defaultUnlocked: false,
+      canvasSize: Object.freeze({ width: CANVAS_WIDTH, height: CANVAS_HEIGHT }),
+      footRow: FOOT_ROW,
+      walkBounds: Object.freeze({ minX: 4, maxX: 88, footRow: FOOT_ROW }),
+      hitPadding: 1,
+      hitRects: SKY_HORIZON_RECTS,
+      reducedMotionSafe: true,
+      props: freezeProps([
+        SKY_HORIZON_PROPS[0],
+        SKY_HORIZON_PROPS[1],
+        SKY_HORIZON_PROPS[2],
+      ]),
+      palette: SKY_HORIZON_PALETTE,
+      drawBackdrop(ctx, state) {
+        const Weather = getWeatherEngine();
+        if (!Weather || typeof Weather.drawSkyHorizonBackdrop !== 'function') return;
+        Weather.drawSkyHorizonBackdrop(ctx, state);
+      },
+      drawForeground(ctx, state) {
+        const Weather = getWeatherEngine();
+        if (!Weather || typeof Weather.drawSkyHorizonForeground !== 'function') return;
+        Weather.drawSkyHorizonForeground(ctx, state);
+      },
     }),
   });
 

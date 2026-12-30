@@ -290,7 +290,7 @@ function pixelHex(decoded, x, y) {
 
 test('sw.js 全相对路径预缓存、版本化缓存、离线回退与通知点击唤醒', () => {
   const source = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  assert.match(source, /const CACHE_NAME = 'timedemo-shell-v5';/);
+  assert.match(source, /const CACHE_NAME = 'timedemo-shell-v6';/);
   assert.match(source, /notificationclick/);
   assert.match(source, /clients\.claim\(\)/);
   assert.match(source, /timedemo-shell-/);
@@ -840,6 +840,401 @@ test('audio.js 保持 6 键导出，Node 环境安全降级且 file:// 返回 fa
   } finally {
     delete globalThis.window;
   }
+});
+
+/* -------------------- 6. Windows 桌面版下载入口、独立存储与发版 workflow -------------------- */
+
+test('desktop-download: isWindows 平台识别与设置分组/底部轻条纯函数显隐规则', () => {
+  const uaWindowsChrome =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36';
+  const uaMacSafari =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15';
+  const uaLinuxChrome =
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36';
+  const uaAndroidChrome =
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36';
+  const uaIosSafari =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
+  const uaWindowsWeChat =
+    uaWindowsChrome + ' MicroMessenger/8.0.49(0x1800312c) NetType/WIFI Language/zh_CN';
+
+  assert.equal(Pwa.DESKTOP_DOWNLOAD_STORAGE_KEY, 'timeDemo.desktopDownload.v1');
+  assert.equal(Pwa.DESKTOP_RELEASE_URL, 'https://github.com/Vyunqi/timeDemo/releases/latest');
+  ['shouldShowDesktopDownloadSettings', 'shouldShowDesktopDownloadBar', 'loadDesktopDownloadDismiss', 'saveDesktopDownloadDismiss'].forEach(
+    (name) => assert.equal(typeof Pwa[name], 'function', `缺少导出 ${name}`)
+  );
+
+  const win = Pwa.detectPlatform({ userAgent: uaWindowsChrome, protocol: 'https:', hostname: 'vyunqi.github.io' });
+  assert.equal(win.isWindows, true);
+  assert.equal(win.scenario, 'desktop');
+  assert.equal(win.isMobile, false);
+  assert.equal(win.isInApp, false);
+  assert.equal(win.isNative, false);
+  assert.equal(win.isFile, false);
+  assert.equal(win.isIos, false);
+  assert.equal(win.isAndroid, false);
+  assert.equal(win.isStandalone, false);
+  assert.equal(win.maxTouchPoints, undefined);
+
+  const mac = Pwa.detectPlatform({ userAgent: uaMacSafari, protocol: 'https:' });
+  assert.equal(mac.isWindows, false);
+  assert.equal(mac.scenario, 'desktop');
+  assert.equal(mac.isMobile, false);
+
+  const linux = Pwa.detectPlatform({ userAgent: uaLinuxChrome, protocol: 'https:' });
+  assert.equal(linux.isWindows, false);
+  assert.equal(linux.scenario, 'desktop');
+
+  const android = Pwa.detectPlatform({ userAgent: uaAndroidChrome, protocol: 'https:' });
+  assert.equal(android.isWindows, false);
+  assert.equal(android.isMobile, true);
+  assert.equal(android.scenario, 'android-chrome');
+
+  const ios = Pwa.detectPlatform({ userAgent: uaIosSafari, protocol: 'https:' });
+  assert.equal(ios.isWindows, false);
+  assert.equal(ios.isMobile, true);
+  assert.equal(ios.scenario, 'ios-safari');
+
+  const winWeChat = Pwa.detectPlatform({ userAgent: uaWindowsWeChat, protocol: 'https:' });
+  assert.equal(winWeChat.isWindows, true);
+  assert.equal(winWeChat.isInApp, true);
+  assert.equal(winWeChat.scenario, 'in-app');
+
+  const winFile = Pwa.detectPlatform({ userAgent: uaWindowsChrome, protocol: 'file:', hostname: '' });
+  assert.equal(winFile.isWindows, true);
+  assert.equal(winFile.isFile, true);
+  assert.equal(winFile.scenario, 'file');
+
+  const winNative = Pwa.detectPlatform({ userAgent: uaWindowsChrome, protocol: 'https:', native: true });
+  assert.equal(winNative.isWindows, true);
+  assert.equal(winNative.isNative, true);
+  assert.equal(winNative.scenario, 'native');
+
+  // 设置分组：除 Tauri/Capacitor 原生壳外一律常驻可查看（含手机 / macOS / file://）
+  assert.equal(Pwa.shouldShowDesktopDownloadSettings(win), true);
+  assert.equal(Pwa.shouldShowDesktopDownloadSettings(mac), true);
+  assert.equal(Pwa.shouldShowDesktopDownloadSettings(android), true);
+  assert.equal(Pwa.shouldShowDesktopDownloadSettings(winWeChat), true);
+  assert.equal(Pwa.shouldShowDesktopDownloadSettings(winFile), true);
+  assert.equal(Pwa.shouldShowDesktopDownloadSettings(winNative), false);
+  assert.equal(Pwa.shouldShowDesktopDownloadSettings({ isNative: true }), false);
+  assert.equal(Pwa.shouldShowDesktopDownloadSettings(null), false);
+  assert.equal(Pwa.shouldShowDesktopDownloadSettings(undefined), false);
+
+  // 底部轻提示条：五重严格条件（非原生 + Windows 桌面非内置 + 未关闭 + PWA 条不显示 + idle/completed）
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(win, { status: 'idle' }), true);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(win, { status: 'completed' }), true);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(win, { status: 'running' }), false);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(win, { status: 'paused' }), false);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(win, {}), false);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(win), false);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(win, { status: 'idle', dismissed: true }), false);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(win, { status: 'idle', pwaBarVisible: true }), false);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(win, { status: 'idle', dismissed: false, pwaBarVisible: false }), true);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(winFile, { status: 'idle' }), true);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(winNative, { status: 'idle' }), false);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(winWeChat, { status: 'idle' }), false);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(mac, { status: 'idle' }), false);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(linux, { status: 'idle' }), false);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(android, { status: 'idle' }), false);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(ios, { status: 'idle' }), false);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(null, { status: 'idle' }), false);
+  assert.equal(Pwa.shouldShowDesktopDownloadBar(undefined, { status: 'idle' }), false);
+  assert.equal(
+    Pwa.shouldShowDesktopDownloadBar(
+      { isWindows: true, isMobile: false, isInApp: false, isNative: false },
+      { status: 'idle' }
+    ),
+    true
+  );
+});
+
+test('desktop-download: 独立 timeDemo.desktopDownload.v1 存取、坏 JSON 与受限存储兜底且不污染 timeDemo.pwa.v1', () => {
+  const storage = new MemoryStorage();
+  const emptyState = { schemaVersion: 1, dismissed: false, dismissedAt: 0 };
+  assert.deepEqual(Pwa.loadDesktopDownloadDismiss(storage), emptyState);
+  assert.equal(storage.getItem('timeDemo.desktopDownload.v1'), null);
+
+  assert.equal(Pwa.saveDesktopDownloadDismiss(storage, 1735456789012), true);
+  assert.deepEqual(JSON.parse(storage.getItem('timeDemo.desktopDownload.v1')), {
+    schemaVersion: 1,
+    dismissed: true,
+    dismissedAt: 1735456789012,
+  });
+  // 独立键：不得写入或改动既有 timeDemo.pwa.v1（保护既有 deepEqual 断言）
+  assert.equal(storage.getItem(PWA_KEY), null);
+  assert.deepEqual(Pwa.loadDesktopDownloadDismiss(storage), {
+    schemaVersion: 1,
+    dismissed: true,
+    dismissedAt: 1735456789012,
+  });
+
+  // 两个键互不干扰
+  assert.equal(Pwa.saveDismissState(storage, 1735456000000), true);
+  const pwaRawAfter = JSON.parse(storage.getItem(PWA_KEY));
+  assert.deepEqual(pwaRawAfter, { schemaVersion: 1, dismissed: true, dismissedAt: 1735456000000 });
+  assert.equal(Pwa.saveDesktopDownloadDismiss(storage, 1735456999999), true);
+  assert.deepEqual(JSON.parse(storage.getItem(PWA_KEY)), pwaRawAfter);
+  assert.deepEqual(Pwa.loadDesktopDownloadDismiss(storage), {
+    schemaVersion: 1,
+    dismissed: true,
+    dismissedAt: 1735456999999,
+  });
+
+  // 缺省时间戳回落 Date.now()
+  const autoStorage = new MemoryStorage();
+  assert.equal(Pwa.saveDesktopDownloadDismiss(autoStorage), true);
+  const autoRaw = JSON.parse(autoStorage.getItem('timeDemo.desktopDownload.v1'));
+  assert.equal(autoRaw.schemaVersion, 1);
+  assert.equal(autoRaw.dismissed, true);
+  assert.equal(typeof autoRaw.dismissedAt, 'number');
+  assert.ok(autoRaw.dismissedAt > 0);
+
+  // 坏 JSON / 非法结构 / 非法字段全部零崩溃降级
+  const brokenCases = [
+    '{broken',
+    '"string"',
+    'null',
+    '[]',
+    JSON.stringify({ dismissed: 'yes', dismissedAt: -5 }),
+    JSON.stringify({ dismissed: 1, dismissedAt: 'later' }),
+    JSON.stringify({ schemaVersion: 99, dismissed: false, dismissedAt: 123 }),
+  ];
+  brokenCases.forEach((raw) => {
+    storage.setItem('timeDemo.desktopDownload.v1', raw);
+    assert.deepEqual(Pwa.loadDesktopDownloadDismiss(storage), emptyState);
+  });
+  storage.setItem(
+    'timeDemo.desktopDownload.v1',
+    JSON.stringify({ schemaVersion: 1, dismissed: true, dismissedAt: 'bad' })
+  );
+  assert.deepEqual(Pwa.loadDesktopDownloadDismiss(storage), {
+    schemaVersion: 1,
+    dismissed: true,
+    dismissedAt: 0,
+  });
+  storage.setItem(
+    'timeDemo.desktopDownload.v1',
+    JSON.stringify({ schemaVersion: 1, dismissed: true, dismissedAt: 42.9 })
+  );
+  assert.deepEqual(Pwa.loadDesktopDownloadDismiss(storage), {
+    schemaVersion: 1,
+    dismissed: true,
+    dismissedAt: 42,
+  });
+
+  // 受限 localStorage（读写抛异常）与缺失 storage
+  const blocked = new MemoryStorage();
+  blocked.failGet = true;
+  blocked.failSet = true;
+  assert.deepEqual(Pwa.loadDesktopDownloadDismiss(blocked), emptyState);
+  assert.equal(Pwa.saveDesktopDownloadDismiss(blocked, 1), false);
+  assert.deepEqual(Pwa.loadDesktopDownloadDismiss(null), emptyState);
+  assert.equal(Pwa.saveDesktopDownloadDismiss(null, 1), false);
+  assert.deepEqual(Pwa.loadDesktopDownloadDismiss({}), emptyState);
+  assert.equal(Pwa.saveDesktopDownloadDismiss({}, 1), false);
+});
+
+test('desktop-download: index.html/pwa.css/sw.js/README 的 DOM 契约、18 脚本基线与原生壳隐藏结构', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'pwa.css'), 'utf8');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const readme = fs.readFileSync(path.join(ROOT, 'desktop', 'README.md'), 'utf8');
+
+  [
+    'desktop-download-settings-group',
+    'desktop-download-settings-link',
+    'desktop-download-bar',
+    'desktop-download-bar-link',
+    'desktop-download-bar-dismiss',
+  ].forEach((testId) => {
+    assert.ok(html.includes(`data-testid="${testId}"`), `缺少 data-testid：${testId}`);
+  });
+
+  // 挂载顺序：陪伴宠物 → Windows 桌面版 → 桌面与离线；底部条位于 PWA 条之后、快捷键提示之前
+  assert.ok(html.indexOf('id="pet-settings-group"') < html.indexOf('id="desktop-download-settings-group"'));
+  assert.ok(html.indexOf('id="desktop-download-settings-group"') < html.indexOf('id="pwa-settings-group"'));
+  assert.ok(html.indexOf('id="pwa-install-bar"') < html.indexOf('id="desktop-download-bar"'));
+  assert.ok(html.indexOf('id="desktop-download-bar"') < html.indexOf('<p class="shortcuts">'));
+
+  const settingsTag = html.match(/<fieldset[^>]*id="desktop-download-settings-group"[^>]*>/);
+  assert.ok(settingsTag, '缺少桌面版设置分组 fieldset');
+  assert.ok(/\bhidden\b/.test(settingsTag[0]), '桌面版设置分组必须默认 hidden');
+  const barTag = html.match(/<div[^>]*id="desktop-download-bar"[^>]*>/);
+  assert.ok(barTag, '缺少桌面版底部轻提示条');
+  assert.ok(/\bhidden\b/.test(barTag[0]), '桌面版底部轻提示条必须默认 hidden');
+  assert.ok(barTag[0].includes('pwa-install-bar') && barTag[0].includes('desktop-download-bar'));
+
+  const releaseUrl = 'https://github.com/Vyunqi/timeDemo/releases/latest';
+  const settingsBlock = html.slice(
+    html.indexOf('id="desktop-download-settings-group"'),
+    html.indexOf('</fieldset>', html.indexOf('id="desktop-download-settings-group"'))
+  );
+  const barBlock = html.slice(
+    html.indexOf('id="desktop-download-bar"'),
+    html.indexOf('<p class="shortcuts">')
+  );
+  assert.ok(settingsBlock.includes('class="group-title">Windows 桌面版</legend>'));
+  assert.ok(settingsBlock.includes('Windows 无边框桌宠'));
+  assert.ok(settingsBlock.includes('前往下载最新版'));
+  assert.ok(settingsBlock.includes('更多信息 → 仍要运行'));
+  assert.ok(settingsBlock.includes(`href="${releaseUrl}"`));
+  assert.ok(settingsBlock.includes('target="_blank"'));
+  assert.ok(settingsBlock.includes('rel="noopener noreferrer"'));
+  assert.ok(settingsBlock.includes('aria-label="前往 GitHub Releases 下载最新版 Windows 无边框桌宠（将在新标签页打开）"'));
+  assert.ok(settingsBlock.includes('<a') && !settingsBlock.includes('<button'), '设置分组 CTA 必须是链接，不得引入未指定 type 的按钮');
+
+  assert.ok(barBlock.includes('<svg') && !/<defs\b/i.test(barBlock), '底部条图标不得包含 defs');
+  assert.ok(barBlock.includes('把无边框像素桌宠放到 Windows 桌面任务栏'));
+  assert.ok(barBlock.includes('下载桌面版'));
+  assert.ok(barBlock.includes(`href="${releaseUrl}"`));
+  assert.ok(barBlock.includes('target="_blank"'));
+  assert.ok(barBlock.includes('rel="noopener noreferrer"'));
+  assert.ok(barBlock.includes('aria-label="不再提示下载桌面版"'));
+  assert.ok(barBlock.includes('type="button"'));
+  const barButtons = barBlock.match(/<button\b[^>]*>/g) || [];
+  barButtons.forEach((tag) => assert.ok(/\btype="button"/.test(tag), `按钮必须显式 type="button"：${tag}`));
+
+  // 全页按钮都必须显式声明 type（避免误触 settings-form 提交）
+  const allButtons = html.match(/<button\b[^>]*>/g) || [];
+  assert.ok(allButtons.length > 0);
+  allButtons.forEach((tag) => assert.ok(/\btype="/.test(tag), `存在未声明 type 的按钮：${tag}`));
+
+  // 18 个 defer 经典脚本基线保持不变
+  const scripts = html.match(/<script\b[^>]*src="\.\/src\/[^"]+"[^>]*><\/script>/g) || [];
+  assert.equal(scripts.length, 18, '新增桌面版下载入口不得改变 18 脚本基线');
+  scripts.forEach((tag) => {
+    assert.ok(tag.includes('defer'));
+    assert.ok(!tag.includes('type="module"'));
+  });
+
+  // 样式：追加在 pwa.css，复用三态变量、矮屏/窄屏隐藏、44px 热区与 reduced-motion 降级
+  assert.ok(css.includes('.desktop-download-group[hidden]'));
+  assert.ok(css.includes('.desktop-download-bar[hidden]'));
+  assert.ok(css.includes('@media (max-width: 639px), (max-height: 760px)'));
+  assert.ok(css.includes('.desktop-download-bar'));
+  assert.ok(css.includes('display: none !important'));
+  assert.ok(css.includes('height: 44px'));
+  assert.ok(css.includes('prefers-reduced-motion: reduce'));
+  assert.ok(css.includes('var(--accent-soft)'));
+  assert.ok(css.includes('var(--border-subtle)'));
+  assert.ok(css.includes('var(--text-secondary)'));
+  const newCss = css.slice(css.indexOf('/* ---------- 8. 设置面板「Windows 桌面版」分组与底部轻提示条 ---------- */'));
+  assert.ok(newCss.includes('@media (hover: hover)'));
+  assert.ok(newCss.includes('@media (pointer: coarse), (max-width: 639px)'));
+  assert.ok(!/#[0-9a-fA-F]{6}(?![0-9a-fA-F])/.test(newCss.replace('#FFFFFF', '')), '新增样式不得引入新色板（仅允许既有 hover 白字）');
+
+  // 缓存版本与桌面壳文档同步
+  assert.match(sw, /const CACHE_NAME = 'timedemo-shell-v6';/);
+  assert.ok(readme.includes('.github/workflows/release-desktop.yml'));
+  assert.ok(readme.includes('timeDemo-<tag>-windows-x64-portable.exe'));
+  assert.ok(readme.includes('timeDemo-<tag>-windows-x64-setup.exe'));
+  assert.ok(readme.includes('SHA256SUMS.txt'));
+  assert.ok(readme.includes('git push origin v0.1.0'));
+  assert.ok(!readme.includes('**零修改**'), '旧「根目录 Web 文件零修改」表述应已更新');
+});
+
+test('release workflow: .github/workflows/release-desktop.yml 静态结构与关键契约', () => {
+  const workflowPath = path.join(ROOT, '.github', 'workflows', 'release-desktop.yml');
+  assert.ok(fs.existsSync(workflowPath), '缺少 .github/workflows/release-desktop.yml');
+  const text = fs.readFileSync(workflowPath, 'utf8');
+  const lines = text.split(/\r?\n/);
+
+  // 基本 YAML 安全性：无 tab 字符，无缺失缩进；不支持空文件
+  assert.ok(text.length > 1000);
+  lines.forEach((line, index) => {
+    assert.ok(!line.includes('\t'), `第 ${index + 1} 行包含 tab 字符`);
+  });
+  ['name: Release Windows Desktop Pet', 'on:', 'permissions:', 'concurrency:', 'jobs:'].forEach((key) => {
+    assert.ok(lines.some((line) => line === key), `缺少顶层配置行：${key}`);
+  });
+
+  // 触发器：push v* tag + workflow_dispatch（tag 输入 + draft 默认 true）
+  assert.match(text, /^on:\s*$/m);
+  assert.match(text, /push:\s*\n\s+tags:\s*\n\s+- 'v\*'/);
+  assert.match(text, /workflow_dispatch:/);
+  assert.match(text, /inputs:\s*\n\s+tag:/);
+  assert.match(text, /default: 'v0\.1\.0'/);
+  assert.match(text, /draft:\s*\n(?:\s+.*\n)*?\s+default: true\s*\n\s+type: boolean/);
+  assert.match(text, /type: string/);
+
+  // 权限与并发
+  assert.match(text, /^permissions:\s*\n\s+contents: write\s*$/m);
+  assert.match(text, /concurrency:\s*\n\s+group: release-desktop-\$\{\{ github\.ref \}\}/);
+  assert.match(text, /cancel-in-progress: false/);
+
+  // Runner 与工具链（使用真实存在的稳定 action 版本，绝不写不存在的 @v7）
+  assert.match(text, /runs-on: windows-latest/);
+  assert.ok(text.includes('uses: actions/checkout@v4'));
+  assert.ok(text.includes('uses: actions/setup-node@v4'));
+  assert.ok(text.includes('uses: actions/upload-artifact@v4'));
+  assert.ok(text.includes('uses: Swatinem/rust-cache@v2'));
+  assert.ok(text.includes('uses: dtolnay/rust-toolchain@stable'));
+  assert.ok(text.includes('node-version: 24'));
+  assert.ok(text.includes('workspaces: desktop/src-tauri -> target'));
+  assert.ok(!/@v7\b/.test(text), '不得使用不存在的 @v7 action 版本');
+
+  // 质量门禁顺序：npm test → desktop 测试 → prepare-assets → cargo test --locked
+  const iNpm = text.indexOf('run: npm test');
+  const iDesktop = text.indexOf('run: node --test desktop/tests/*.test.js');
+  const iPrepare = text.indexOf('run: node desktop/scripts/prepare-assets.mjs');
+  const iCargoTest = text.indexOf('run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --locked');
+  assert.ok(iNpm > 0 && iDesktop > iNpm && iPrepare > iDesktop && iCargoTest > iPrepare, '质量门禁步骤顺序不符合要求');
+
+  // Tauri v2 CLI 版本与 tauri crate 2.x 匹配；npx 临时安装不改 package.json；构建命令与工作目录正确
+  const cargoToml = fs.readFileSync(path.join(ROOT, 'desktop', 'src-tauri', 'Cargo.toml'), 'utf8');
+  assert.match(cargoToml, /^tauri = \{ version = "=2\.\d+\.\d+"/m);
+  const tauriMajor = cargoToml.match(/^tauri = \{ version = "=(\d+)\./m)[1];
+  const cliMatch = text.match(/@tauri-apps\/cli@(\d+)\.(\d+)\.(\d+)/);
+  assert.ok(cliMatch, '缺少明确版本的 @tauri-apps/cli');
+  assert.equal(cliMatch[1], tauriMajor, 'Tauri CLI 主版本必须与 Cargo.toml 中 tauri 主版本一致');
+  assert.ok(text.includes('npx --yes @tauri-apps/cli@2.12.0 build --bundles nsis --no-sign --ci'));
+  assert.match(text, /working-directory: desktop\/src-tauri/);
+  assert.ok(text.indexOf('npx --yes @tauri-apps/cli@2.12.0') > iCargoTest, '构建必须发生在质量门禁之后');
+
+  // 版本守护：tauri.conf.json 与 Cargo.toml 一致、tag 必须为 v<version>
+  assert.ok(text.includes('desktop/src-tauri/tauri.conf.json'));
+  assert.ok(text.includes('desktop/src-tauri/Cargo.toml'));
+  assert.ok(text.includes('Version mismatch'));
+  assert.ok(text.includes('Tag mismatch'));
+  assert.ok(text.includes('$expectedTag = "v$tauriVer"'));
+  assert.ok(text.includes('$isDraft = \'false\''), 'tag 推送时 draft 必须为 false（直接正式发布）');
+  assert.ok(text.includes('$env:DRAFT_INPUT -eq \'true\''), 'workflow_dispatch 需保留 draft 开关');
+
+  // 资产整理：命名、存在性校验、SHA256SUMS 与中文 RELEASE_NOTES
+  assert.ok(text.includes('timeDemo-$tag-windows-x64-portable.exe'));
+  assert.ok(text.includes('timeDemo-$tag-windows-x64-setup.exe'));
+  assert.ok(text.includes('desktop/src-tauri/target/release/timedemo-desktop.exe'));
+  assert.ok(text.includes('desktop/src-tauri/target/release/bundle/nsis/timeDemo_${ver}_x64-setup.exe'));
+  assert.ok(text.includes('Missing portable binary'));
+  assert.ok(text.includes('Missing NSIS setup binary'));
+  assert.ok(text.includes('SHA256SUMS.txt'));
+  assert.ok(text.includes('Get-FileHash') && text.includes('ToLowerInvariant'));
+  assert.ok(text.includes('RELEASE_NOTES.md'));
+  assert.ok(text.includes('--draft'));
+  assert.ok(text.includes('--clobber'));
+  assert.ok(text.includes('gh release create') || text.includes("'release', 'create'"));
+  assert.ok(text.includes('gh release upload'));
+  assert.ok(text.includes('gh release edit'));
+  assert.ok(text.includes('GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}'));
+
+  // Release Notes 文案：必须使用真实 4 物种，严禁旧笔误
+  assert.ok(text.includes('奶油橘猫、焦糖柴犬、暖栗小熊猫、雾蓝小企鹅'), '缺少正确的 4 物种文案');
+  assert.ok(text.includes('SmartScreen'));
+  assert.ok(text.includes('WebView2'));
+  assert.ok(text.includes('零联网上报'));
+  assert.ok(!/小白兔/.test(text), 'Release Notes 不得残留「小白兔」笔误');
+  assert.ok(!/柯基/.test(text), 'Release Notes 不得残留「柯基」笔误');
+  assert.ok(!/橘猫、柯基/.test(text), 'Release Notes 不得残留旧物种列表');
+
+  // 发布产物归档包含 4 个文件
+  assert.ok(text.includes('path: release-assets/*'));
+  assert.ok(text.includes('retention-days: 30'));
+
+  // 零依赖红线：package.json 不得新增 dependencies / devDependencies
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(Object.prototype.hasOwnProperty.call(pkg, 'dependencies'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(pkg, 'devDependencies'), false);
 });
 
 test('AudioContext interrupted 状态恢复：unlockAudio 与 playCompletionChime 均尝试 resume', async () => {
